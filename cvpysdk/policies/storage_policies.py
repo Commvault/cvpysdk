@@ -69,9 +69,26 @@ StoragePolicy:
 
     _get_storage_policy_properties()        --  returns the properties of this storage policy
 
+    _make_storage_policy_request()          --  send a request and validate its API response
+
     _get_storage_policy_advanced_properties()--  returns the advanced properties of this storage policy
 
     _initialize_storage_policy_properties() --  initializes storage policy properties
+
+    elastic_plan                            --  return the owning plan for a plan-scoped policy
+    elastic_plan_id                         --  return the ID of owning plan for a plan-scoped policy
+
+    update()                                --  update typed properties of a plan-scoped policy
+
+    log_storage_policy                      --  get or set its plan-scoped log policy
+
+    incremental_storage_policy              --  get or set its plan-scoped incremental policy
+
+    clone_storage_policy()                  --  clone a plan-scoped storage policy
+
+    region                                  --  return the typed region for the primary copy
+
+    get_associations()                      --  return associated Subclient SDK objects
 
     edit_block_size_on_gdsp                 --  edits the sidb block size on GDSP
 
@@ -145,6 +162,15 @@ StoragePolicy:
 
     run_data_forecast()                     -- runs granular data forecast operation for given storage policy
 
+    _get_elastic_plan_policy()              --  resolve a selected policy to a StoragePolicy object
+
+    _get_elastic_plan_policy_reference()    --  validate and create an API policy reference
+
+    _set_elastic_plan_policy()              --  set or clear a selected policy
+
+    _resolve_associated_subclient()         --  resolve association details to a Subclient object
+
+
 
 StoragePolicyCopy:
     __init__(self, commcell_object,
@@ -190,13 +216,13 @@ StoragePolicyCopy:
     get_jobs_on_copy_v2()                   --  Fetches the Details of jobs on Storage Policy Copy (API based)
 
     _run_job_operations_on_storage_copy()    -- Run different job operations for a Storage Copy
-    
+
     _pick_job_for_backup_copy()             --  Method to pick jobs for backup copy
 
     delete_job()                            --  delete a job from storage policy copy node
 
     _mark_jobs_on_copy()                    --  marks job(s) for given operation on a secondary copy
-	
+
 	retain_jobs_on_copy()                   --  manually retain job(s) for given operation on a given copy
 
     pick_for_copy()                         --  marks job(s) to be Picked for Copy to a secondary copy
@@ -226,7 +252,7 @@ StoragePolicyCopy:
     set_default_datapath()                  --  sets default data path
 
     set_ddb_resiliency()                    -- set/unset ddb resiliency for storage policy copy
-    
+
     rotate_encryption_master_key()          -- Rotates the encryption key for this copy
 
     get_store_seal_frequency()              -- Gets the store seal frequency for this copy
@@ -296,8 +322,72 @@ from ..storage import MediaAgent
 
 if TYPE_CHECKING:
     from ..commcell import Commcell
+    from ..plan import Plan
+    from ..regions import Region
     from ..subclient import Subclient
     from .storage_policies import StoragePolicyCopy
+
+
+def _make_storage_policy_request(commcell_object: 'Commcell',
+                                 method: str,
+                                 endpoint: str,
+                                 payload: Optional[Dict[str, object]] = None,
+                                 operation: str = 'storage policy operation',
+                                 error_module: str = 'Storage') -> Dict[str, object]:
+    """Send a storage-policy request and validate its response envelope.
+
+    Parameters
+    ----------
+    commcell_object : Commcell
+        CommCell providing the request client and response formatter.
+    method : str
+        HTTP method for the request.
+    endpoint : str
+        Formatted SDK service endpoint.
+    payload : dict[str, object], optional
+        Request fields, when required by the endpoint.
+    operation : str, default 'storage policy operation'
+        Operation label included in SDK error details.
+    error_module : str, default 'Storage'
+        SDKException module used for API-level failures.
+
+    Returns
+    -------
+    dict[str, object]
+        Validated response object.
+
+    Raises
+    ------
+    SDKException
+        If the HTTP request fails, the response is malformed, or the API reports an error.
+    """
+    if payload is None:
+        flag, response = commcell_object._cvpysdk_object.make_request(method, endpoint)
+    else:
+        flag, response = commcell_object._cvpysdk_object.make_request(method, endpoint, payload)
+    if not flag:
+        response_string = commcell_object._update_response_(response.text)
+        raise SDKException('Response', '101', f'Failed to {operation}: {response_string}')
+
+    response_value = response.json()
+    if not isinstance(response_value, dict):
+        raise SDKException('Response', '102', f'{operation} response must be an object')
+    error_details = response_value.get('error')
+    if error_details is not None:
+        if not isinstance(error_details, dict):
+            raise SDKException('Response', '102', f'{operation} error response must be an object')
+    else:
+        error_details = response_value
+
+    error_code = error_details.get('errorCode')
+    error_message = error_details.get('errorMessage')
+    if error_code not in (None, 0, '0') or (error_code is None and error_message):
+        detail = error_message or f'Failed to {operation}'
+        if error_code is not None:
+            detail = f'API error {error_code}: {detail}'
+        raise SDKException(error_module, '102', detail)
+    return response_value
+
 
 class JobOperationsOnStorageCopy:
     """Enum for different job operations on Storage Copy.
@@ -333,7 +423,7 @@ class StoragePolicyCopyType(IntEnum):
         BLOCK_REPLICATION (int): Represents the 'BLOCK_REPLICATION' copy type.
         PRIMARY (int): Represents the 'PRIMARY' copy type."""
     SYNCHRONOUS: int = 1
-    SELECTIVE: int = 2 
+    SELECTIVE: int = 2
     SNAP: int = 3
     VAULT: int = 4
     TRANSITIVE: int = 5
@@ -1062,6 +1152,11 @@ class StoragePolicy(object):
         _storage_policy_properties (dict): Properties of the storage policy.
         _storage_policy_advanced_properties (dict): Advanced properties of the storage policy.
         _copies (dict): Dictionary of copies associated with the storage policy.
+        elastic_plan (Plan or None): Parent plan object for plan-scoped policies.
+        elastic_plan_id (str or None): Owning elastic-plan ID for plan-scoped policies.
+        region (Region or None): Region inherited from the policy or its primary copy.
+        log_storage_policy (StoragePolicy or None): Selected log policy.
+        incremental_storage_policy (StoragePolicy or None): Selected incremental policy.
 
     Usage:
         sp = StoragePolicy(commcell_object, 'StoragePolicy1')
@@ -1070,31 +1165,83 @@ class StoragePolicy(object):
             if storage policy does not exist
     """
 
-    def __init__(self, commcell_object: 'Commcell', storage_policy_name: str, storage_policy_id: str = None) -> None:
-        """Initialise the Storage Policy class instance.
+    def __init__(self,
+                 commcell_object: 'Commcell',
+                 storage_policy_name: str,
+                 storage_policy_id: str = None,
+                 elastic_plan_id: Optional[Union[int, str]] = None,
+                 elastic_plan: Optional['Plan'] = None) -> None:
+        """Initialize a global or plan-scoped storage policy.
 
-        Args:
-            commcell_object (Commcell):  instance of the Commcell class
+        Parameters
+        ----------
+        commcell_object : Commcell
+            CommCell that owns the policy.
+        storage_policy_name : str
+            Policy name.
+        storage_policy_id : str, optional
+            Policy ID. Required for a plan-scoped policy; global policies may resolve by name.
+        elastic_plan_id : int or str, optional
+            Owning plan ID. When provided, use the plan-scoped V5 API.
+        elastic_plan : Plan, optional
+            Parent Plan object. Must match ``elastic_plan_id`` when both are given.
 
-            storage_policy_name (str):    name of the storage policy
+        Raises
+        ------
+        SDKException
+            If constructor values are invalid or the policy cannot be fetched.
 
-            storage_policy_id (str, optional):  id of the storage policy, defaults to None
-
-        Raises:
-            SDKException:
-                if storage policy does not exist
+        Examples
+        --------
+        >>> policy = StoragePolicy(commcell, 'PolicyA', '12')
+        >>> policy = StoragePolicy(commcell, 'PolicyB', '42', elastic_plan_id='18')
         """
-        self._storage_policy_name = storage_policy_name.lower()
-        self._commcell_object = commcell_object
+        if elastic_plan_id is not None:
+            if isinstance(elastic_plan_id, bool):
+                raise SDKException('Storage', '101', 'elastic_plan_id must be a positive integer')
+            try:
+                elastic_plan_id = int(elastic_plan_id)
+            except (TypeError, ValueError):
+                raise SDKException('Storage', '101', 'elastic_plan_id must be a positive integer')
+            if elastic_plan_id <= 0:
+                raise SDKException('Storage', '101', 'elastic_plan_id must be a positive integer')
+            if elastic_plan is not None:
+                from ..plan import Plan
+                if not isinstance(elastic_plan, Plan) or str(elastic_plan.plan_id) != str(elastic_plan_id):
+                    raise SDKException('Storage', '102', 'elastic_plan must match elastic_plan_id')
+        elif elastic_plan is not None:
+            raise SDKException('Storage', '101', 'elastic_plan_id is required when elastic_plan is provided')
 
-        if storage_policy_id:
+        self._storage_policy_name = storage_policy_name.strip().lower()
+        self._commcell_object = commcell_object
+        self._elastic_plan_id = str(elastic_plan_id) if elastic_plan_id is not None else None
+        self._elastic_plan = elastic_plan
+
+        if self._elastic_plan_id is not None and storage_policy_id is None:
+            raise SDKException(
+                'Storage', '101',
+                'storage_policy_id is required when constructing a plan-scoped StoragePolicy'
+            )
+
+        if storage_policy_id is not None:
+            if isinstance(storage_policy_id, bool):
+                raise SDKException('Storage', '101', 'storage_policy_id must be a positive integer')
+            try:
+                storage_policy_id = int(storage_policy_id)
+            except (TypeError, ValueError):
+                raise SDKException('Storage', '101', 'storage_policy_id must be a positive integer')
+            if storage_policy_id <= 0:
+                raise SDKException('Storage', '101', 'storage_policy_id must be a positive integer')
             self._storage_policy_id = str(storage_policy_id)
         else:
             self._storage_policy_id = self._get_storage_policy_id()
 
-        self._STORAGE_POLICY = self._commcell_object._services['GET_STORAGE_POLICY'] % (
-            self.storage_policy_id
-        )
+        if self._elastic_plan_id:
+            self._STORAGE_POLICY = self.elastic_plan._get_storage_policy_endpoint(self.storage_policy_id)
+        else:
+            self._STORAGE_POLICY = self._commcell_object._services['GET_STORAGE_POLICY'] % (
+                self.storage_policy_id
+            )
         self._STORAGE_POLICY_ADVANCED = self._commcell_object._services['GET_STORAGE_POLICY_ADVANCED'] % (
             self.storage_policy_id
         )
@@ -1102,6 +1249,42 @@ class StoragePolicy(object):
         self._storage_policy_advanced_properties = None
         self._copies = {}
         self.refresh()
+
+    @property
+    def elastic_plan_id(self) -> Optional[str]:
+        """Return the ID of the owning elastic plan.
+
+        Returns
+        -------
+        str or None
+            Parent plan ID for a plan-scoped policy; otherwise ``None``.
+        """
+        return self._elastic_plan_id
+
+    @property
+    def elastic_plan(self) -> Optional['Plan']:
+        """Return the parent Plan SDK object.
+
+        Returns
+        -------
+        Plan or None
+            Parent plan for an elastic policy; otherwise ``None``.
+
+        Raises
+        ------
+        SDKException
+            If the configured parent plan cannot be resolved.
+        """
+        if not self._elastic_plan_id:
+            return None
+        if self._elastic_plan is None:
+            for plan_name, plan_id in self._commcell_object.plans.all_plans.items():
+                if str(plan_id) == self._elastic_plan_id:
+                    self._elastic_plan = self._commcell_object.plans.get(plan_name)
+                    break
+        if self._elastic_plan is None:
+            raise SDKException('Plan', '102', f'No elastic plan exists with ID: {self._elastic_plan_id}')
+        return self._elastic_plan
 
     def __repr__(self) -> str:
         """String representation of the instance of this class.
@@ -1113,11 +1296,20 @@ class StoragePolicy(object):
         return representation_string.format(self.storage_policy_name)
 
     def _get_storage_policy_id(self) -> str:
-        """Gets the storage policy id asscoiated with the storage policy
+        """Return the ID associated with this storage policy.
 
-        Returns:
-            str: ID of the storage policy.
+        Returns
+        -------
+        str
+            Storage policy ID.
+
+        Raises
+        ------
+        SDKException
+            If no global storage policy with this name exists.
         """
+        if getattr(self, '_storage_policy_id', None) is not None:
+            return self._storage_policy_id
         storage_policies = StoragePolicies(self._commcell_object)
         return storage_policies.get(self.storage_policy_name).storage_policy_id
 
@@ -1146,35 +1338,140 @@ class StoragePolicy(object):
             response_string = self._commcell_object._update_response_(response.text)
             raise SDKException('Response', '101', response_string)
 
-    def _get_storage_policy_properties(self) -> dict:
-        """Gets the storage policy properties of this storage policy.
+    def _make_storage_policy_request(self,
+                                     method: str,
+                                     endpoint: str,
+                                     payload: Optional[Dict[str, object]] = None,
+                                     operation: str = 'storage policy operation') -> Dict[str, object]:
+        """Send a storage-policy request and validate its generic response envelope.
 
-        Returns:
-            dict: dictionary consisting of the properties of this storage policy
+        Parameters
+        ----------
+        method : str
+            HTTP method supported by the endpoint.
+        endpoint : str
+            Formatted SDK service endpoint.
+        payload : dict[str, object], optional
+            Typed fields serialized for this operation.
+        operation : str, default 'storage policy operation'
+            Operation label included in SDK error details.
 
-        Raises:
-            SDKException:
-                if response is empty
+        Returns
+        -------
+        dict[str, object]
+            Validated response object.
 
-                if response is not success
+        Raises
+        ------
+        SDKException
+            If the HTTP request fails, the response is malformed, or the API reports an error.
         """
-        flag, response = self._commcell_object._cvpysdk_object.make_request(
-            'GET', self._STORAGE_POLICY
+        return _make_storage_policy_request(
+            self._commcell_object,
+            method,
+            endpoint,
+            payload,
+            operation,
+            'Storage'
         )
 
-        if flag:
-            if response.json():
-                return response.json()
-            else:
-                raise SDKException('Response', '102')
-        else:
-            response_string = self._commcell_object._update_response_(response.text)
-            raise SDKException('Response', '101', response_string)
+    def _get_storage_policy_properties(self) -> dict:
+        """Fetch the global or plan-scoped storage policy response.
+
+        Returns
+        -------
+        dict
+            Response properties cached by the StoragePolicy object.
+
+        Raises
+        ------
+        SDKException
+            If the response is malformed, contains an API error, or the request fails.
+        """
+        response_value = self._make_storage_policy_request(
+            'GET', self._STORAGE_POLICY, operation=f'get storage policy {self.storage_policy_id}'
+        )
+        if self._elastic_plan_id:
+            response_policy_id = response_value.get('id')
+            if response_policy_id is not None:
+                try:
+                    response_policy_id = int(response_policy_id)
+                except (TypeError, ValueError):
+                    raise SDKException('Response', '102', 'Storage policy details contain an invalid ID')
+                if response_policy_id != int(self.storage_policy_id):
+                    raise SDKException('Response', '102', 'Storage policy detail ID does not match the request')
+        return response_value
 
     def _initialize_storage_policy_properties(self) -> None:
-        """Initializes the common properties for the storage policy."""
+        """Initialize normalized copy metadata from the fetched policy response.
+
+        Raises
+        ------
+        SDKException
+            If plan-scoped copy data is malformed.
+        """
         self._storage_policy_properties = self._get_storage_policy_properties()
         self._copies = {}
+
+        if self._elastic_plan_id:
+            copy_container = self._storage_policy_properties.get('copies') or {}
+            if not isinstance(copy_container, dict):
+                raise SDKException('Response', '102', 'Storage policy copies response must be an object')
+            copy_details_list = copy_container.get('backupdestinations', [])
+            if not isinstance(copy_details_list, list):
+                raise SDKException('Response', '102', 'Storage policy backupdestinations must be a list')
+            for copy_details in copy_details_list:
+                if not isinstance(copy_details, dict):
+                    raise SDKException('Response', '102', 'Storage policy copy entry must be an object')
+                destination = copy_details.get('planBackupDestination') or {}
+                if not isinstance(destination, dict):
+                    raise SDKException('Response', '102', 'Storage policy copy identity must be an object')
+                copy_name = destination.get('name')
+                copy_id = destination.get('id')
+                if not isinstance(copy_name, str) or not copy_name.strip():
+                    raise SDKException('Response', '102', 'Storage policy copy is missing its name')
+                try:
+                    copy_id = int(copy_id)
+                except (TypeError, ValueError):
+                    raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an invalid ID')
+                if copy_id <= 0:
+                    raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an invalid ID')
+                try:
+                    copy_precedence = int(copy_details.get('copyPrecedence', 0))
+                except (TypeError, ValueError):
+                    raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an invalid precedence')
+                if copy_precedence < 0:
+                    raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an invalid precedence')
+
+                copy_type = copy_details.get('copyType')
+                if isinstance(copy_type, str):
+                    try:
+                        copy_type = StoragePolicyCopyType[copy_type.upper()].value
+                    except KeyError:
+                        raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an unsupported type')
+                elif copy_type is not None and type(copy_type) is not int:
+                    raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an invalid type')
+
+                active = copy_details.get('active', True)
+                is_snap_copy = copy_details.get('isSnapCopy', False)
+                is_default_copy = copy_details.get('isDefault', False)
+                for flag_name, flag_value in (
+                        ('active', active),
+                        ('isSnapCopy', is_snap_copy),
+                        ('isDefault', is_default_copy)):
+                    if type(flag_value) not in (bool, int) or (type(flag_value) is int and flag_value not in (0, 1)):
+                        raise SDKException('Response', '102', f'Storage policy copy {copy_name} has an invalid {flag_name} flag')
+
+                self._copies[copy_name.lower()] = {
+                    'copyType': copy_type,
+                    'active': int(bool(active)),
+                    'copyId': copy_id,
+                    'libraryName': None,
+                    'copyPrecedence': copy_precedence,
+                    'isSnapCopy': bool(is_snap_copy),
+                    'isDefault': bool(is_default_copy)
+                }
+            return
 
         if 'copy' in self._storage_policy_properties:
             for copy in self._storage_policy_properties['copy']:
@@ -1370,12 +1667,12 @@ class StoragePolicy(object):
             global_policy = self._commcell_object.storage_pools.get(global_policy)
 
             global_policy_copy = StoragePolicyCopy (self._commcell_object, global_policy.storage_pool_name, global_policy.copy_name)
-            
+
             copy_details = global_policy_copy.storage_policy.storage_policy_properties.get('copy', [])
             global_aux_policy = next(iter(copy_details), {}).get('extendedFlags', {}).get('globalAuxCopyPolicy', 0)
 
             is_global_dedupe_policy = global_policy_copy._dedupe_flags.get('enableDeduplication', 0)
-            
+
             request = {
                        "copyName": copy_name,
                        "storagePolicyCopyInfo": {
@@ -2009,9 +2306,9 @@ class StoragePolicy(object):
         if (sel_freq == 'daily' or sel_freq == 'hourly') and daystartson is not None \
                 and isinstance(daystartson, dict):
             dsostr = """
-                        <dayStartsAt amOrPm = "{3}"> 
+                        <dayStartsAt amOrPm = "{3}">
                         <dayStartsHoursMinutes hours="{0}" minutes = "{1}"  seconds= "{2}" />
-                        </dayStartsAt> 
+                        </dayStartsAt>
                      """.format(daystartson["hours"], daystartson["minutes"], daystartson["seconds"],
                                 daystartson["ampm"])
 
@@ -2096,11 +2393,16 @@ class StoragePolicy(object):
 
     @property
     def name(self) -> str:
-        """Returns the Storage Policy display name
+        """Return the display name of the storage policy.
 
-        Returns:
-            str: The display name of the storage policy.
+        Returns
+        -------
+        str
+            Policy display name.
         """
+        if self._elastic_plan_id:
+            return (self._storage_policy_properties.get('name') or
+                self._storage_policy_name)
         return self._storage_policy_properties['storagePolicy']['storagePolicyName']
 
 
@@ -2116,15 +2418,524 @@ class StoragePolicy(object):
 
     @property
     def description(self) -> Optional[str]:
-        """Returns the Storage Policy Description Field
+        """Return the storage policy description.
 
-        Returns:
-            Optional[str]: The description of the storage policy, or None if not available.
+        Returns
+        -------
+        str or None
+            Policy description, when present.
         """
+        if self._elastic_plan_id:
+            return self._storage_policy_properties.get('description')
         if self._storage_policy_advanced_properties is None:
             self._storage_policy_advanced_properties = self._get_storage_policy_advanced_properties()
         return self._storage_policy_advanced_properties.get('policies',[{}])[0].get('description')
 
+    def update(self,
+               name: Optional[str] = None,
+               description: Optional[str] = None,
+               device_streams: Optional[int] = None,
+               enable_auto_adjust_stream_number: Optional[bool] = None,
+               distribute_data_evenly_among_streams: Optional[bool] = None,
+               log_storage_policy: Optional['StoragePolicy'] = None,
+               incremental_storage_policy: Optional['StoragePolicy'] = None,
+               clear_log_storage_policy: bool = False,
+               clear_incremental_storage_policy: bool = False) -> None:
+        """Update typed properties of a plan-scoped storage policy.
+
+        Parameters
+        ----------
+        name : str, optional
+            New policy name.
+        description : str, optional
+            New description.
+        device_streams : int, optional
+            Device stream count. Zero is passed through to the API.
+        enable_auto_adjust_stream_number : bool, optional
+            Enable automatic stream adjustment.
+        distribute_data_evenly_among_streams : bool, optional
+            Distribute data evenly across streams.
+        log_storage_policy : StoragePolicy, optional
+            Log policy object from the Plan selected by the parent Plan's ``log_plan``.
+        incremental_storage_policy : StoragePolicy, optional
+            Incremental policy object from the Plan selected by the parent Plan's ``incremental_plan``.
+        clear_log_storage_policy : bool, default False
+            Clear the current log policy. Cannot be combined with ``log_storage_policy``.
+        clear_incremental_storage_policy : bool, default False
+            Clear the current incremental policy. Cannot be combined with ``incremental_storage_policy``.
+
+        Returns
+        -------
+        None
+            The instance is refreshed after a successful update.
+
+        Raises
+        ------
+        SDKException
+            If an argument is invalid, belongs to another plan, or the API update fails.
+
+        Examples
+        --------
+        >>> storage_policy.update(description='Updated policy', device_streams=8)
+        """
+        if not self._elastic_plan_id:
+            raise SDKException('Storage', '102', 'Typed update is only supported for elastic-plan storage policies')
+
+        payload = {}
+        if name is not None:
+            if not isinstance(name, str) or not name.strip():
+                raise SDKException('Storage', '101', 'name must be a non-empty string')
+            payload['name'] = name
+
+        if description is not None:
+            if not isinstance(description, str):
+                raise SDKException('Storage', '101', 'description must be a string')
+            payload['description'] = description
+
+        if device_streams is not None:
+            if type(device_streams) is not int or device_streams < 0:
+                raise SDKException('Storage', '101', 'device_streams must be a non-negative integer')
+            payload['deviceStreams'] = device_streams
+
+        if enable_auto_adjust_stream_number is not None:
+            if type(enable_auto_adjust_stream_number) is not bool:
+                raise SDKException('Storage', '101', 'enable_auto_adjust_stream_number must be a boolean')
+            payload['enableAutoAdjustStreamNumber'] = enable_auto_adjust_stream_number
+
+        if distribute_data_evenly_among_streams is not None:
+            if type(distribute_data_evenly_among_streams) is not bool:
+                raise SDKException('Storage', '101', 'distribute_data_evenly_among_streams must be a boolean')
+            payload['distributeDataEvenlyAmongStreams'] = distribute_data_evenly_among_streams
+
+        if type(clear_log_storage_policy) is not bool:
+            raise SDKException('Storage', '101', 'clear_log_storage_policy must be a boolean')
+        if type(clear_incremental_storage_policy) is not bool:
+            raise SDKException('Storage', '101', 'clear_incremental_storage_policy must be a boolean')
+        if clear_log_storage_policy and log_storage_policy is not None:
+            raise SDKException('Storage', '101', 'Choose log_storage_policy or clear_log_storage_policy, not both')
+        if clear_incremental_storage_policy and incremental_storage_policy is not None:
+            raise SDKException('Storage', '101', 'Choose incremental_storage_policy or clear_incremental_storage_policy, not both')
+        if clear_log_storage_policy:
+            payload['logStoragePolicy'] = {'id': 0, 'name': ''}
+        if clear_incremental_storage_policy:
+            payload['incrementalStoragePolicy'] = {'id': 0, 'name': ''}
+
+        for field_name, policy in (
+                ('logStoragePolicy', log_storage_policy),
+                ('incrementalStoragePolicy', incremental_storage_policy)):
+            if policy is None:
+                continue
+            payload[field_name] = self._get_elastic_plan_policy_reference(policy, field_name)
+
+        if not payload:
+            raise SDKException('Storage', '101', 'At least one storage policy property must be provided')
+
+        self._make_storage_policy_request(
+            'PUT', self._STORAGE_POLICY, payload,
+            operation=f'update storage policy {self.name}'
+        )
+        self.refresh()
+        if name is not None:
+            self._storage_policy_name = name.lower()
+
+    @property
+    def region(self) -> Optional['Region']:
+        """Return the Region SDK object assigned to this policy's primary copy.
+
+        Returns
+        -------
+        Region or None
+            Region from the policy summary or primary copy's storage pool.
+
+        Raises
+        ------
+        SDKException
+            If region data is present but malformed or cannot be resolved.
+        """
+        if not self._elastic_plan_id:
+            return None
+
+        region_info = self._storage_policy_properties.get('region')
+        if not isinstance(region_info, dict) or not region_info.get('id'):
+            copy_container = self._storage_policy_properties.get('copies') or {}
+            copy_details_list = copy_container.get('backupdestinations', [])
+            primary_copy = next((copy for copy in copy_details_list
+                                 if isinstance(copy, dict) and copy.get('isDefault')), None)
+            if primary_copy is None and copy_details_list:
+                primary_copy = copy_details_list[0]
+            storage_pool = primary_copy.get('storagePool', {}) if isinstance(primary_copy, dict) else {}
+            region_info = storage_pool.get('region', {}) if isinstance(storage_pool, dict) else {}
+
+        if not isinstance(region_info, dict):
+            raise SDKException('Response', '102', f'Region data for storage policy {self.name} is malformed')
+        region_id = region_info.get('id')
+        region_name = region_info.get('name') or region_info.get('displayName')
+        if region_id in (None, 0, '0') and not region_name:
+            return None
+        if region_name and region_id in (None, 0, '0'):
+            try:
+                return self._commcell_object.regions.get(region_name)
+            except SDKException as error:
+                raise SDKException('Region', '102', f'Unable to resolve region {region_name} for storage policy {self.name}: {error}')
+        try:
+            region_id = int(region_id)
+        except (TypeError, ValueError):
+            raise SDKException('Response', '102', f'Storage policy {self.name} has an invalid region ID')
+        if region_id <= 0:
+            return None
+        if not region_name:
+            region_name = next((name for name, value in self._commcell_object.regions.all_regions.items()
+                                if int(value) == region_id), None)
+        if not region_name:
+            raise SDKException('Region', '102', f'Unable to resolve region {region_id} for storage policy {self.name}')
+        from ..regions import Region
+        return Region(self._commcell_object, region_name, region_id)
+
+    def _get_elastic_plan_policy(self, property_name: str) -> Optional['StoragePolicy']:
+        """Resolve one selected plan policy reference to a StoragePolicy object.
+
+        Parameters
+        ----------
+        property_name : str
+            ``logStoragePolicy`` or ``incrementalStoragePolicy``.
+
+        Returns
+        -------
+        StoragePolicy or None
+            Selected policy object, or ``None`` when not configured.
+
+        Raises
+        ------
+        SDKException
+            If the stored reference is malformed or cannot be fetched.
+        """
+        if property_name not in ('logStoragePolicy', 'incrementalStoragePolicy'):
+            raise SDKException('Storage', '101', f'Unsupported selected policy field: {property_name}')
+        policy_properties = self._storage_policy_properties.get(property_name)
+        if policy_properties is None:
+            return None
+        if not isinstance(policy_properties, dict):
+            raise SDKException('Response', '102', f'{property_name} must be an object')
+
+        policy_id = policy_properties.get('id')
+        if policy_id is None or str(policy_id) == '0':
+            return None
+        policy_name = policy_properties.get('name') or policy_properties.get('storagePolicyName')
+        if not policy_name:
+            raise SDKException('Response', '102', f'{property_name} is missing the policy name')
+
+        try:
+            policy_id = int(policy_id)
+        except (TypeError, ValueError):
+            raise SDKException('Response', '102', f'{property_name} contains an invalid policy ID')
+        if policy_id <= 0:
+            raise SDKException('Response', '102', f'{property_name} contains an invalid policy ID')
+
+        related_plans = self._get_related_plans_for_policy(property_name)
+        for related_plan in related_plans:
+            for candidate in related_plan.get_storage_policies():
+                if candidate.storage_policy_id == str(policy_id):
+                    if candidate.name != policy_name:
+                        raise SDKException('Response', '102', f'{property_name} name does not match policy ID {policy_id}')
+                    return candidate
+        raise SDKException('Storage', '102', f'{property_name} policy {policy_name} ({policy_id}) is not in an available related Plan')
+
+    def _get_related_plans_for_policy(self, property_name: str) -> List['Plan']:
+        """Return the V5 candidate Plans for a log or incremental policy.
+
+        Parameters
+        ----------
+        property_name : str
+            ``logStoragePolicy`` or ``incrementalStoragePolicy``.
+
+        Returns
+        -------
+        list[Plan]
+            Related Plan objects returned by the owning Plan's V5 selector.
+
+        Raises
+        ------
+        SDKException
+            If the policy field or owning elastic Plan is invalid.
+        """
+        if property_name not in ('logStoragePolicy', 'incrementalStoragePolicy'):
+            raise SDKException('Storage', '101', f'Unsupported selected policy field: {property_name}')
+        owning_plan = self.elastic_plan
+        if property_name == 'logStoragePolicy':
+            return owning_plan.get_log_plans()
+        return owning_plan.get_incremental_plans()
+
+    def _get_elastic_plan_policy_reference(
+            self, value: Optional['StoragePolicy'], property_name: str) -> Dict[str, Union[int, str]]:
+        """Build a validated API reference from a same-plan StoragePolicy.
+
+        Parameters
+        ----------
+        value : StoragePolicy or None
+            Policy from the selected log/incremental Plan, or ``None`` to clear.
+        property_name : str
+            Name used in validation error messages.
+
+        Returns
+        -------
+        dict[str, int or str]
+            API identity for the selected policy; zero identity when cleared.
+
+        Raises
+        ------
+        SDKException
+            If the object is not from the selected related Plan and CommCell.
+        """
+        if value is None:
+            return {'id': 0, 'name': ''}
+        if not isinstance(value, StoragePolicy):
+            raise SDKException('Storage', '101', f'{property_name} must be a StoragePolicy object or None')
+        if property_name not in ('logStoragePolicy', 'incrementalStoragePolicy'):
+            raise SDKException('Storage', '101', f'Unsupported selected policy field: {property_name}')
+        if value._commcell_object is not self._commcell_object:
+            raise SDKException('Storage', '102', f'{property_name} must belong to this CommCell')
+        related_plans = self._get_related_plans_for_policy(property_name)
+        related_plan = next((candidate for candidate in related_plans
+                             if str(candidate.plan_id) == value.elastic_plan_id), None)
+        if related_plan is None:
+            raise SDKException('Storage', '102', f'{property_name} must belong to an available related Plan')
+        policy_in_plan = next((candidate for candidate in related_plan.get_storage_policies()
+                               if candidate.storage_policy_id == value.storage_policy_id), None)
+        if policy_in_plan is None or policy_in_plan.name != value.name:
+            raise SDKException('Storage', '102', f'{property_name} does not match a policy in the selected related Plan')
+        try:
+            policy_id = int(value.storage_policy_id)
+        except (TypeError, ValueError):
+            raise SDKException('Storage', '102', f'{property_name} has an invalid policy ID')
+        if policy_id <= 0:
+            raise SDKException('Storage', '102', f'{property_name} has an invalid policy ID')
+        policy_name = value.name
+        if not isinstance(policy_name, str) or not policy_name.strip():
+            raise SDKException('Storage', '102', f'{property_name} has an invalid policy name')
+        return {'id': policy_id, 'name': policy_name}
+
+    def _set_elastic_plan_policy(self, property_name: str, value: Optional['StoragePolicy']) -> None:
+        """Set or clear a selected log or incremental policy.
+
+        Parameters
+        ----------
+        property_name : str
+            API field name for the selection.
+        value : StoragePolicy or None
+            Policy from the Plan selected in the corresponding related-plan field, or ``None`` to clear.
+
+        Raises
+        ------
+        SDKException
+            If validation or the V5 update request fails.
+        """
+        if not self._elastic_plan_id:
+            raise SDKException('Storage', '102', 'Log and incremental policy settings require an elastic plan policy')
+        if property_name not in ('logStoragePolicy', 'incrementalStoragePolicy'):
+            raise SDKException('Storage', '101', f'Unsupported selected policy field: {property_name}')
+        policy_reference = self._get_elastic_plan_policy_reference(value, property_name)
+        self._make_storage_policy_request(
+            'PUT', self._STORAGE_POLICY, {property_name: policy_reference},
+            operation=f'update {property_name}'
+        )
+        self.refresh()
+
+    @property
+    def log_storage_policy(self) -> Optional['StoragePolicy']:
+        """Return the selected log storage policy as an SDK object.
+
+        Returns
+        -------
+        StoragePolicy or None
+            Selected log policy, or ``None`` when unset or when this is global.
+
+        Examples
+        --------
+        >>> log_policy = storage_policy.log_storage_policy
+        """
+        if not self._elastic_plan_id:
+            return None
+        return self._get_elastic_plan_policy('logStoragePolicy')
+
+    @log_storage_policy.setter
+    def log_storage_policy(self, value: Optional['StoragePolicy']) -> None:
+        """Set or clear the selected log policy using a StoragePolicy object.
+
+        Parameters
+        ----------
+        value : StoragePolicy or None
+            Policy in one of the Plans returned by the owning Plan's V5 log-plan selector, or ``None`` to clear.
+
+        Examples
+        --------
+        >>> storage_policy.log_storage_policy = log_policy
+        """
+        self._set_elastic_plan_policy('logStoragePolicy', value)
+
+    @property
+    def incremental_storage_policy(self) -> Optional['StoragePolicy']:
+        """Return the selected incremental storage policy as an SDK object.
+
+        Returns
+        -------
+        StoragePolicy or None
+            Selected incremental policy, or ``None`` when unset or when this is global.
+
+        Examples
+        --------
+        >>> incremental_policy = storage_policy.incremental_storage_policy
+        """
+        if not self._elastic_plan_id:
+            return None
+        return self._get_elastic_plan_policy('incrementalStoragePolicy')
+
+    @incremental_storage_policy.setter
+    def incremental_storage_policy(self, value: Optional['StoragePolicy']) -> None:
+        """Set or clear the incremental policy using a StoragePolicy object.
+
+        Parameters
+        ----------
+        value : StoragePolicy or None
+            Policy in one of the Plans returned by the owning Plan's V5 incremental-plan selector, or ``None`` to clear.
+
+        Examples
+        --------
+        >>> storage_policy.incremental_storage_policy = incremental_policy
+        """
+        self._set_elastic_plan_policy('incrementalStoragePolicy', value)
+
+    def clone_storage_policy(self, storage_policy_name: str) -> 'StoragePolicy':
+        """Clone this policy using the V5 storage-policy clone endpoint.
+
+        Parameters
+        ----------
+        storage_policy_name : str
+            Name for the cloned policy.
+
+        Returns
+        -------
+        StoragePolicy
+            Cloned policy associated with the same plan.
+
+        Raises
+        ------
+        SDKException
+            If the policy is global, the name is invalid, or the API fails.
+
+        Examples
+        --------
+        >>> clone = storage_policy.clone_storage_policy('PolicyClone')
+        """
+        if not self._elastic_plan_id:
+            raise SDKException('Storage', '102', 'Only elastic-plan storage policies can be cloned with this method')
+        if not isinstance(storage_policy_name, str) or not storage_policy_name.strip():
+            raise SDKException('Storage', '101', 'storage_policy_name must be a non-empty string')
+
+        clone_url = self._commcell_object._services['V5_STORAGE_POLICY_CLONE'] % self.storage_policy_id
+        response_value = self._make_storage_policy_request(
+            'POST', clone_url, {'name': storage_policy_name},
+            operation=f'clone storage policy {self.name}'
+        )
+        policy_properties = response_value.get('storagePolicy', response_value)
+        if not isinstance(policy_properties, dict):
+            raise SDKException('Response', '102', 'Clone storage policy details must be an object')
+        policy_id = policy_properties.get('id') or policy_properties.get('storagePolicyId')
+        if policy_id is not None:
+            try:
+                policy_id = int(policy_id)
+            except (TypeError, ValueError):
+                raise SDKException('Response', '102', 'Clone response contains an invalid storage policy ID')
+            if policy_id <= 0:
+                raise SDKException('Response', '102', 'Clone response contains an invalid storage policy ID')
+            return StoragePolicy(
+                self._commcell_object,
+                policy_properties.get('name') or storage_policy_name,
+                str(policy_id),
+                elastic_plan_id=self._elastic_plan_id,
+                elastic_plan=self.elastic_plan
+            )
+
+        return self.elastic_plan.get_storage_policy(storage_policy_name)
+
+    def get_associations(self) -> List['Subclient']:
+        """Return the subclients associated with this policy as SDK objects.
+
+        Returns
+        -------
+        list[Subclient]
+            Associated subclient objects.
+
+        Raises
+        ------
+        SDKException
+            If the API response is malformed or an associated entity cannot be resolved.
+
+        Examples
+        --------
+        >>> subclients = storage_policy.get_associations()
+        """
+        associations_url = self._commcell_object._services['V4_STORAGE_POLICY_ASSOCIATIONS'] % (
+            self.storage_policy_id
+        )
+        response_value = self._make_storage_policy_request(
+            'GET', associations_url, operation=f'get associations for storage policy {self.name}'
+        )
+        associations = response_value.get('subClientAssociations')
+        if associations is None:
+            return []
+        if not isinstance(associations, list):
+            raise SDKException('Response', '102', 'subClientAssociations must be a list')
+        return [self._resolve_associated_subclient(item, index)
+                for index, item in enumerate(associations)]
+
+    def _resolve_associated_subclient(self, association: Dict[str, object], index: int) -> 'Subclient':
+        """Resolve one association record to its Subclient SDK object.
+
+        Parameters
+        ----------
+        association : dict[str, object]
+            Association response record with client, appType, instance, backupset, and subclient.
+        index : int
+            Zero-based response record index for diagnostics.
+
+        Returns
+        -------
+        Subclient
+            Existing SDK subclient object.
+
+        Raises
+        ------
+        SDKException
+            If required identity fields are missing or an entity cannot be resolved.
+        """
+        if not isinstance(association, dict):
+            raise SDKException('Response', '102', f'Association record {index} must be an object')
+        required_entities = ('client', 'appType', 'instance', 'backupset', 'subclient')
+        entity_names = {}
+        for entity_key in required_entities:
+            entity = association.get(entity_key)
+            if not isinstance(entity, dict) or not isinstance(entity.get('name'), str) or not entity['name'].strip():
+                raise SDKException('Response', '102', f'Association record {index} is missing {entity_key}.name')
+            entity_names[entity_key] = entity['name']
+
+        try:
+            client = self._commcell_object.clients.get(entity_names['client'])
+            agent = client.agents.get(entity_names['appType'])
+            instance = agent.instances.get(entity_names['instance'])
+            backupset = instance.backupsets.get(entity_names['backupset'])
+            subclient = backupset.subclients.get(entity_names['subclient'])
+        except SDKException as error:
+            raise SDKException('Storage', '102', f'Could not resolve associated subclient in record {index}: {error}')
+
+        expected_id = association['subclient'].get('id')
+        if expected_id is not None:
+            try:
+                expected_id = str(expected_id)
+            except (TypeError, ValueError):
+                raise SDKException('Response', '102', f'Association record {index} has an invalid subclient ID')
+            if expected_id != str(subclient.subclient_id):
+                raise SDKException('Response', '102', f'Association record {index} resolved to a mismatched subclient ID')
+        return subclient
 
     def get_copy_precedence(self, copy_name: str) -> int:
         """returns the copy precedence value associated with the copy name
@@ -2256,11 +3067,11 @@ class StoragePolicy(object):
                                <archGroupToAppListWithExclude _type_="27">
            	                    <flags include="1"/>
                                </archGroupToAppListWithExclude>
-                           <archGroupToAppListWithExclude _type_="7" 
+                           <archGroupToAppListWithExclude _type_="7"
                            appName="{options['appName']}" applicationId="{options['applicationId']}"
-                                backupsetId="{options['backupsetId']}" backupsetName="{options['backupsetName']}" 
-                                clientId="{options['clientId']}" clientName="{options['clientName']}" instanceId="1" 
-                                instanceName="DefaultInstanceName" 
+                                backupsetId="{options['backupsetId']}" backupsetName="{options['backupsetName']}"
+                                clientId="{options['clientId']}" clientName="{options['clientName']}" instanceId="1"
+                                instanceName="DefaultInstanceName"
                                 subclientId="{options['subclientId']}" subclientName="{options['subclientName']}">
            	                <flags exclude="1"/>
                            </archGroupToAppListWithExclude>"""
@@ -2277,7 +3088,7 @@ class StoragePolicy(object):
                                     int(enable_backup_copy),
                                     source_copy_for_snap_to_tape_id, selective_type) + \
                           f"""{disass_sc_xml}
-                            </snapshotToTapeProps>                           
+                            </snapshotToTapeProps>
                         </EVGui_SetSnapOpPropsReq>
                            """
 
@@ -2300,7 +3111,7 @@ class StoragePolicy(object):
                         backup_copy_value, self.storage_policy_id,
                         int(enable_backup_copy), source_copy_for_snap_to_tape_id, selective_type) + \
                         f"""{disass_sc_xml}
-                                        </snapshotToTapeProps>                                                                    
+                                        </snapshotToTapeProps>
                                     </EVGui_SetSnapOpPropsReq>
                            """
         elif options['disassociate_sc_from_backup_copy'] is None:
@@ -3350,7 +4161,7 @@ class StoragePolicy(object):
             raise SDKException('Storage', '101')
 
         if self.has_copy(copy_name):
-            return StoragePolicyCopy(self._commcell_object, self.storage_policy_name, copy_name)
+            return StoragePolicyCopy(self._commcell_object, self, copy_name)
         else:
             raise SDKException(
                 'Storage', '102', 'No copy exists with name: {0}'.format(copy_name)
@@ -3904,7 +4715,7 @@ class StoragePolicyCopy(object):
                 self._extended_flags = self._copy_properties.get('extendedFlags')
 
                 self._data_path_config = self._copy_properties.get('dataPathConfiguration')
-                
+
                 if not self._copy_properties.get('mediaProperties'):
                     self._copy_properties['mediaProperties'] = {}
                 self._media_properties = self._copy_properties.get('mediaProperties')
@@ -4587,7 +5398,7 @@ class StoragePolicyCopy(object):
         else:
             response_string = self._commcell_object._update_response_(response.text)
             raise SDKException('Response', '101', response_string)
-    
+
     def get_jobs_on_copy_v2(self, view: str = 'last24Hours', aged_data: int = None, backup_level: int = None, clients: Union[List[Client], List[str], Client, str] = None, copy_state: Union[List[int], int] = None, startTime: int = None, endTime: int = None) -> list:
         """
         Get jobs on a copy through V4 API
@@ -4671,7 +5482,7 @@ class StoragePolicyCopy(object):
                     raise SDKException('Storage', '102', error_message)
         else:
             response_string = self._commcell_object._update_response_(response.text)
-            raise SDKException('Response', '101', response_string) 
+            raise SDKException('Response', '101', response_string)
 
 
     def _run_job_operations_on_storage_copy(self, job_id: Union[int, str, list], operation: str , retaintime=0) -> None:
@@ -5121,7 +5932,7 @@ class StoragePolicyCopy(object):
             raise SDKException('Storage', '110')
 
         self._set_copy_properties()
-    
+
     @property
     def associations(self) -> dict:
         """Returns the associations of the storage policy copy.
@@ -5131,7 +5942,7 @@ class StoragePolicyCopy(object):
         """
         return self._copy_properties.get('associations', {})
 
-    
+
     @property
     def multiplexing_factor(self) -> int:
         """Treats the multiplexing factor setting as a read-only attribute.
@@ -5782,7 +6593,7 @@ class StoragePolicyCopy(object):
 
         if self.is_compliance_lock_enabled:
             raise SDKException('Response', '101', 'Failed to unset compliance lock')
-    
+
     def enable_retention_lock(self, retention_lock_days: int) -> None:
         """Enables retention lock on the copy
 
@@ -5845,9 +6656,9 @@ class StoragePolicyCopy(object):
     def update_media_refresh(self, enable: bool = True, **kwargs) -> None:
         """
         update media refresh (enable/disable) on storage pool/policy copy property.
-        
+
         Args:
-                enable                  (bool): True to enable media refresh, False to disable media refresh 
+                enable                  (bool): True to enable media refresh, False to disable media refresh
                                                         (default: True)
                 monthsBeforeMediaAged   (int): months before media is aged.
                                                         (default: 3)

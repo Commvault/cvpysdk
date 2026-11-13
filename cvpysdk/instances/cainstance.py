@@ -29,6 +29,12 @@ CloudAppsInstance:
 
     __new__()   --  Method to create object based on specific cloud apps instance type
 
+    access_nodes -- Returns effective node/group entities, including inherited cloud-account nodes.
+
+BigQuery and Bigtable configurations use CloudAppsInstance for common instance
+properties and updates; their workload-specific backup/restore flows remain in
+the corresponding automation helpers.
+
 
 Usage
 =====
@@ -57,7 +63,7 @@ from __future__ import unicode_literals
 from ..instance import Instance
 from ..exception import SDKException
 
-from typing import Optional, TYPE_CHECKING
+from typing import Dict, List, Optional, TYPE_CHECKING
 if TYPE_CHECKING:
     from ..agent import Agent
 
@@ -149,6 +155,41 @@ class CloudAppsInstance(Instance):
     def proxy_client(self) -> Optional[str]:
         """Returns the proxy client name for this instance."""
         return self._proxy_client
+
+    @property
+    def access_nodes(self) -> List[Dict]:
+        """Return effective access-node or server-group entities for this instance.
+
+        Explicit cloud DB overrides take precedence, including an empty override.
+        Legacy instance-level assignments take precedence over cloud-account
+        inheritance. An inherited group is stored in the account's virtual server
+        properties, not necessarily in generalCloudProperties.
+
+        Returns:
+            List[Dict]: Client or client-group entities; empty when unconfigured.
+
+        Example:
+            >>> instance.access_nodes
+            [{'clientGroupId': 134, 'clientGroupName': 'access_node_group'}]
+        """
+        cloud_db = self._properties.get('cloudDBInstance', {})
+        if cloud_db.get('overRideAccessNode'):
+            members = cloud_db.get('accessNodes', {}).get('memberServers', [])
+            return [member['client'] for member in members]
+
+        general = self._properties.get('cloudAppsInstance', {}).get('generalCloudProperties', {})
+        members = (general.get('accessNodes', {}).get('memberServers')
+                   or general.get('memberServers', []))
+        nodes = [member['client'] for member in members] + general.get('proxyServers', [])
+        if nodes:
+            return nodes
+
+        account = self._agent_object._client_object.properties
+        members = (account.get('pseudoClientInfo', {})
+                   .get('virtualServerClientProperties', {})
+                   .get('virtualServerInstanceInfo', {})
+                   .get('associatedClients', {}).get('memberServers', []))
+        return [member['client'] for member in members]
 
     @property
     def credential_name(self) -> Optional[str]:
@@ -282,6 +323,10 @@ class CloudAppsInstance(Instance):
         else:
             raise SDKException('Instance', '105')
 
-        cloud_apps_instance_type = properties['cloudAppsInstance']['instanceType']
+        cloud_apps_instance = properties['cloudAppsInstance']
+        if (cloud_apps_instance.get('cloudBigQueryInstance')
+                or cloud_apps_instance.get('cloudBigtableInstance')):
+            return object.__new__(CloudAppsInstance)
+        cloud_apps_instance_type = cloud_apps_instance['instanceType']
 
         return object.__new__(instance_type[cloud_apps_instance_type])

@@ -3733,11 +3733,19 @@ class Instances(object):
         else:
             raise SDKException('Response', '101', self._update_response_(response.text))
 
-    def add_aws_s3_vectors_instance(self, instance_name, plan_name, credential_name, region_names):
+    def add_aws_s3_vectors_instance(
+            self,
+                instance_name,
+                plan_name,
+                credential_name,
+                content_paths,
+                region_name=None,
+                region_id=None
+            ):
         """Add a new AWS S3 Vectors Cloud Apps instance to the Commcell.
 
         Creates an AWS S3 Vectors instance using the V4 AI API.
-        The caller provides plain region name strings which are internally
+        The caller provides region/bucket content paths which are internally
         wrapped into the CloudDBEntity XML format.
 
         Args:
@@ -3745,8 +3753,10 @@ class Instances(object):
             plan_name (str):            Name of the plan to associate with the instance.
             credential_name (str):      Name of the credential entity (AWS credential).
                                         The credential's name is also used as the account name.
-            region_names (list):        List of AWS region name strings to back up,
-                                        e.g. ["us-east-1", "ap-south-1"].
+            content_paths (list):       List of region/bucket paths to back up,
+                                        e.g. ["us-east-1/vector-bucket"].
+            region_name (str, optional): AWS region name used by the instance.
+            region_id (int, optional):   Commvault region ID from the onboarding payload.
 
         Returns:
             Instance: The newly created AWS S3 Vectors instance object.
@@ -3754,6 +3764,11 @@ class Instances(object):
         Raises:
             SDKException: If the plan or credential does not exist, if instance
                           creation fails, or the server returns an error.
+
+        Example:
+            >>> instances.add_aws_s3_vectors_instance(
+            ...     "s3vectors-1", "Gold", "aws-credential",
+            ...     ["us-east-1/vector-bucket"], "us-east-1", 58)
         """
         from .subclients.cloudapps.aws_s3_vectors_subclient import AwsS3VectorsSubclient
 
@@ -3772,7 +3787,28 @@ class Instances(object):
         plan = self._commcell_object.plans.get(plan_name)
         credential = self._commcell_object.credentials.get(credential_name)
 
-        content = AwsS3VectorsSubclient._build_content_xml(region_names)
+        content_paths = content_paths or []
+        if not region_name and content_paths:
+            region_name = content_paths[0].strip('/').split('/', 1)[0]
+        if not region_name:
+            raise SDKException(
+                'Instance', '102',
+                'AWS S3 Vectors region_name is required'
+            )
+
+        region = {'name': region_name}
+        if region_id is not None:
+            region['id'] = int(region_id)
+        else:
+            try:
+                if self._commcell_object.regions.has_region(region_name):
+                    region['id'] = int(
+                        self._commcell_object.regions.get(region_name).region_id
+                    )
+            except Exception:
+                pass
+
+        content = AwsS3VectorsSubclient._build_content_xml(content_paths)
 
         request_json = {
             "instanceName": instance_name,
@@ -3789,7 +3825,8 @@ class Instances(object):
                 "id": int(credential.credential_id),
                 "name": credential_name
             },
-            "useResourcePoolInfo": True
+            "useResourcePoolInfo": True,
+            "region": region
         }
 
         flag, response = self._cvpysdk_object.make_request(
@@ -3800,8 +3837,34 @@ class Instances(object):
             if response.json():
                 response_data = response.json()
                 if 'id' in response_data and 'name' in response_data:
-                    self.refresh()
-                    return self.get(response_data['name'])
+                    created_client_name = instance_name
+                    commcell = self._commcell_object
+
+                    for attempt in range(12):
+                        try:
+                            commcell.clients.refresh()
+                            if commcell.clients.has_client(created_client_name):
+                                new_client = commcell.clients.get(created_client_name)
+                                new_agent = new_client.agents.get('cloud apps')
+                                new_agent.instances.refresh()
+                                instance_keys = list(new_agent.instances.all_instances.keys())
+                                if instance_keys:
+                                    return new_agent.instances.get(instance_keys[0])
+                        except SDKException:
+                            pass
+                        except Exception:
+                            pass
+
+                        if attempt < 11:
+                            time.sleep(5)
+
+                    raise SDKException(
+                        'Instance', '102',
+                        'AWS S3 Vectors instance "{0}" was created (API returned id={1}) '
+                        'but the pseudoclient did not appear in the CommCell after 60s.'.format(
+                            created_client_name, response_data.get('id')
+                        )
+                    )
                 elif 'errorMessage' in response_data:
                     raise SDKException(
                         'Instance', '102',

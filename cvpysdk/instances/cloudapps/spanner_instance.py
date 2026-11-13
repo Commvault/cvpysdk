@@ -34,7 +34,8 @@ GoogleSpannerInstance Attributes:
 
     spanner_instance_id     --  Returns the cloud service account client id
 
-    proxy_client            --  Returns the proxy client name to this instance
+    proxy_client            --  Returns the node/group name, preserving legacy proxy priority
+                               unless an explicit cloud DB override is configured
 
     staging_path            --  Returns the instance staging path
 
@@ -94,17 +95,12 @@ class GoogleSpannerInstance(CloudAppsInstance):
             self._ca_instance_type = cloud_apps_instance['instanceType']
 
             if 'generalCloudProperties' in cloud_apps_instance:
-                if 'proxyServers' in cloud_apps_instance['generalCloudProperties']:
-                    self._proxy_client = cloud_apps_instance.get(
-                        'generalCloudProperties', {}).get('proxyServers', [{}])[0].get('clientName')
-                else:
-                    if 'clientName' in cloud_apps_instance.get(
-                        'generalCloudProperties', {}).get('memberServers', [{}])[0].get('client'):
-                        self._proxy_client = cloud_apps_instance.get('generalCloudProperties', {}).get(
-                            'memberServers', [{}])[0].get('client', {}).get('clientName')
-                    else:
-                        self._proxy_client = cloud_apps_instance.get('generalCloudProperties', {}).get(
-                            'memberServers', [{}])[0].get('client', {}).get('clientGroupName')
+                nodes = cloud_apps_instance['generalCloudProperties'].get('proxyServers', [])
+                if self._properties.get('cloudDBInstance', {}).get('overRideAccessNode') or not nodes:
+                    nodes = self.access_nodes
+                if nodes:
+                    client = nodes[0]
+                    self._proxy_client = client.get('clientName') or client.get('clientGroupName')
 
                 if self._proxy_client is None:
                     raise SDKException('Instance', '102', 'Access Node has not been configured')

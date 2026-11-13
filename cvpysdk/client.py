@@ -272,6 +272,8 @@ Client
 
     add_client_owner()           --  adds users to owner list of this client
 
+    remove_client_owner_permissions()  --  removes all owners and owner permissions of this client
+
     refresh()                    --  refresh the properties of the client
 
     add_additional_setting()     --  adds registry key to the client property
@@ -11085,6 +11087,70 @@ class Client(object):
 
                         if not error_message:
                             o_str = 'Failed to add owner\nError: "{0}"'.format(error_message)
+                            raise SDKException('Client', '102', o_str)
+                    self.refresh()
+            else:
+                raise SDKException('Response', '102')
+        else:
+            error_message = self._update_response_(response.text)
+            if response.json():
+                error_message = response.json().get('errorMessage', '')
+            raise SDKException('Response', '101', error_message)
+
+    def remove_client_owner_permissions(self) -> None:
+        """Removes all owners and owner permissions associated with this client.
+
+        This overwrites the owner associations on the client with an empty owners
+        list and an empty category permission list, clearing any owners and any
+        custom owner permissions (e.g. User Management) set on the client.
+
+        Raises:
+            SDKException: If the response is empty or the request fails.
+
+        Example:
+            >>> client = Client(...)
+            >>> client.remove_client_owner_permissions()
+
+        #ai-gen-doc
+        """
+        request_json = {
+            "entityAssociated": {
+                "entity": [
+                    {
+                        "_type_": 3,
+                        "clientId": int(self.client_id)
+                    }
+                ]
+            },
+            "securityAssociations": {
+                "associationsOperationType": "OVERWRITE",
+                "ownerAssociations": {
+                    "ownersOperationType": 1,
+                    "categoryPermission": {
+                        "categoriesPermissionOperationType": 1,
+                        "categoriesPermissionList": []
+                    },
+                    "owners": []
+                }
+            }
+        }
+        flag, response = self._cvpysdk_object.make_request(
+            'POST', self._SECURITY_ASSOCIATION, request_json
+        )
+
+        if flag:
+            if response.json():
+                if 'response' in response.json():
+                    if response.json()['response'][0].get('errorCode', 0):
+                        error_message = response.json()['response'][0].get('errorMessage')
+                        if not error_message:
+                            error_message = response.json()['response'][0].get('errorString', '')
+
+                        if not error_message:
+                            error_message = response.json()['response'][0].get('warningMessage', '')
+
+                        if not error_message:
+                            o_str = 'Failed to remove owner permissions\nError: "{0}"'.format(error_message)
                             raise SDKException('Client', '102', o_str)
                     self.refresh()
             else:

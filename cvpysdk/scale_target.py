@@ -76,6 +76,12 @@ ScaleTarget:
 
     has_region()                        --  Checks if a specific region is configured in the scale target or not
 
+    get_profiles()                      --  Lists scale profiles associated with this target
+
+    add_profile()                       --  Creates a scale profile client against this target
+
+    delete_profile()                    --  Deletes a profile client without deleting its target
+
 
 ScaleTarget Attributes
 -----------------
@@ -375,32 +381,30 @@ class ScaleTargets(object):
         """Build GCP region detail dictionary from region config.
 
         Args:
-            region_config: GCP region configuration dictionary containing:
-                - region: GCP region name
-                - vpc_network: VPC network
-                - subnete: Subnet name
-                - availability_zones: List of availability zones
-                - network_security_group_details: Network security group details
+            region_config: Named region and optional vpc_name/vpc_id,
+                subnet_name/subnet_id, instance_type, and bucket_name.
 
         Returns:
-            Dictionary with AWS region detail structure.
+            Dictionary with GCP region, networking, machine, and bucket details.
 
-        #ai-gen-doc
+        Example:
+            >>> ScaleTargets._build_gcp_region_detail({'region': 'asia-south1'})
+            {'regionDetails': {'name': 'asia-south1'}}
         """
-        return {
-            "regionDetails": {
-                "name": region_config.get('region', ""),
-                "availabilityZones": region_config.get('availability_zones', [])
-            },
-            "vpcDetails": {
-                "id": region_config.get('vpc_id', ""),
-                "name": region_config.get('vpc_name', "")
-            },
-            "subnetDetails": {
-                "id": region_config.get('subnet_id', "")
-            },
-            "networkSecurityGroupDetails": region_config.get('network_security_group_details', {})
-        }
+        details = {'regionDetails': {'name': region_config['region']}}
+        for field, prefix in (('vpcDetails', 'vpc'), ('subnetDetails', 'subnet')):
+            entity = {
+                key: region_config[f'{prefix}_{key}']
+                for key in ('name', 'id') if region_config.get(f'{prefix}_{key}') is not None
+            }
+            if entity:
+                details[field] = entity
+        if region_config.get('instance_type') is not None:
+            details['instanceType'] = region_config['instance_type']
+        if region_config.get('bucket_name') is not None:
+            details['bucketDetails'] = {
+                'name': region_config['bucket_name'], 'id': region_config['bucket_name']}
+        return details
         
 
     def get(self, scale_target_name: str) -> 'ScaleTarget':
@@ -462,7 +466,7 @@ class ScaleTargets(object):
             **kwargs) -> 'ScaleTarget':
         """Add a new scale target to the Commcell.
 
-        This method supports creating both Azure and AWS scale targets. The target-specific
+        This method supports creating Azure, AWS, and GCP scale targets. The target-specific
         parameters are provided through kwargs based on the scale_target_type.
 
         Args:
@@ -481,6 +485,13 @@ class ScaleTargets(object):
                 - compute_tags: List of compute tags with 'key' and 'value' (default: [])
                 - auth_type: Authentication type (default: 0 for Azure, 3 for AWS)
                 - fallback_scale_manager_client_name: Fallback scale manager client name
+                - create_profile: Also create the same-named profile (default: False).
+
+                For GCP Target (type=3):
+                - project_id: GCP project ID.
+                - gcp_regions_config: Region configurations containing region, vpc_name,
+                    vpc_id, subnet_name, subnet_id, instance_type, and bucket_name.
+                    Networking/provisioning fields may be omitted when not overridden.
                 
                 For Azure Target (type=1):
                 - subscription_id: Azure subscription ID
@@ -577,6 +588,9 @@ class ScaleTargets(object):
         #ai-gen-doc
         """
         if not isinstance(scale_target_name, str):
+            raise SDKException('ScaleTarget', '101')
+        create_profile = kwargs.get('create_profile', False)
+        if not isinstance(create_profile, bool):
             raise SDKException('ScaleTarget', '101')
 
         # Get scale manager client details
@@ -693,13 +707,33 @@ class ScaleTargets(object):
                 "regionSpecificDetails": region_specific_details,
                 "roleARN": role_arn
             }
-        
+        elif target_type == ScaleTargetType.GCP_VM.value:
+            project_id = kwargs.get('project_id')
+            regions = kwargs.get('gcp_regions_config', [])
+            if not isinstance(project_id, str) or not project_id.strip():
+                raise SDKException('ScaleTarget', '102', 'project_id is required for GCP scale targets')
+            if (not isinstance(regions, list) or not regions
+                    or any(not isinstance(region, dict)
+                           or not isinstance(region.get('region'), str)
+                           or not region['region'].strip() for region in regions)):
+                raise SDKException('ScaleTarget', '102', 'gcp_regions_config requires named regions')
+            region_info = [self._build_gcp_region_detail(region) for region in regions]
+            manager_entity = payload['accessNodes'][0]
+            manager_entity['clientName'] = scale_manager_client.client_name
+            del manager_entity['name']
+            payload['authType'] = kwargs.get('auth_type', 0)
+            payload['gcpTargetDetails'] = {
+                'projectDetails': {'name': project_id, 'id': project_id},
+                'regionSpecificInfoList': region_info,
+            }
         else:
             # For other types (GCP_VM, AZURE_KEDA, etc.) set default auth_type
             payload["authType"] = kwargs.get('auth_type', 0)
 
         # Make API call
         api_endpoint = self._services['CREATE_SCALE_TARGET']
+        if create_profile:
+            api_endpoint += '?createProfile=1'
         flag, response = self._cvpysdk_object.make_request(
             'POST',
             api_endpoint,
@@ -815,6 +849,119 @@ class ScaleTarget(object):
         
         self._api_get_scale_target = self._services['GET_SCALE_TARGET']
         self.refresh()
+
+    def get_profiles(self) -> list:
+        """List the scale profile configurations belonging to this target.
+
+        Returns:
+            list: Scale profile configurations, including their client entities.
+                An empty JSON object from the API represents no profiles.
+
+        Example:
+            >>> profiles = target.get_profiles()
+        """
+        url = self._services['GET_SCALE_PROFILES'] % self.scale_target_id
+        flag, response = self._cvpysdk_object.make_request('GET', url)
+        if not flag:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+        data = response.json()
+        if data == {}:
+            return []
+        if not isinstance(data, dict) or not isinstance(data.get('scaleProfiles'), list):
+            raise SDKException('Response', '102')
+        return data['scaleProfiles']
+
+    def add_profile(self, profile_name: str, description: str = '',
+                    scale_manager_client_name: str = None) -> dict:
+        """Create a scale profile client against this existing target.
+
+        Args:
+            profile_name: Unique profile name.
+            description: Description of the profile.
+            scale_manager_client_name: Registered manager client. If omitted, the
+                target must have exactly one associated access node.
+
+        Returns:
+            dict: Profile configuration with the created client in ``entity``.
+
+        Raises:
+            SDKException: On invalid input, duplicate profile, or API failure.
+
+        Example:
+            >>> profile = target.add_profile('automation_bigtable')
+            >>> client_id = profile['entity']['clientId']
+        """
+        if not isinstance(profile_name, str) or not profile_name.strip():
+            raise SDKException('ScaleTarget', '101')
+        if not isinstance(description, str):
+            raise SDKException('ScaleTarget', '101')
+        if scale_manager_client_name is None:
+            nodes = self.access_nodes
+            if len(nodes) != 1 or not nodes[0].get('clientName'):
+                raise SDKException('ScaleTarget', '102', 'Specify the scale manager client name')
+            scale_manager_client_name = nodes[0]['clientName']
+        if not isinstance(scale_manager_client_name, str) or not scale_manager_client_name.strip():
+            raise SDKException('ScaleTarget', '101')
+        manager = self._commcell_object.clients.get(scale_manager_client_name)
+        if any(profile.get('name', '').lower() == profile_name.lower()
+               for profile in self.get_profiles()):
+            raise SDKException('ScaleTarget', '102', 'Scale profile already exists')
+        payload = {
+            'name': profile_name,
+            'scaleTarget': {
+                'scaleTargetId': self.scale_target_id,
+                'scaleTargetName': self.scale_target_name,
+            },
+            'additionalDetails': {'description': description},
+            'scaleMgr': {'entity': {
+                'clientId': int(manager.client_id),
+                'clientName': manager.client_name,
+                '_type_': 3,
+            }},
+        }
+        flag, response = self._cvpysdk_object.make_request(
+            'POST', self._services['CREATE_SCALE_PROFILE'], payload)
+        if not flag:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+        data = response.json()
+        if not isinstance(data, dict) or not data:
+            raise SDKException('Response', '102')
+        if data.get('errorCode', 0) != 0:
+            raise SDKException('ScaleTarget', '102', data.get('errorMessage', str(data)))
+        client_id = data.get('entity', {}).get('clientId')
+        if not isinstance(client_id, int) or isinstance(client_id, bool) or client_id <= 0:
+            raise SDKException('ScaleTarget', '102', 'Profile response has no valid client entity')
+        self._commcell_object.clients.refresh()
+        return data
+
+    def delete_profile(self, profile_client_id: int) -> None:
+        """Delete a profile client belonging to this target, preserving the target.
+
+        Args:
+            profile_client_id: Client ID from the profile's ``entity``.
+
+        Raises:
+            SDKException: If the profile is invalid, belongs elsewhere, or deletion fails.
+
+        Example:
+            >>> target.delete_profile(profile['entity']['clientId'])
+        """
+        if (not isinstance(profile_client_id, int) or isinstance(profile_client_id, bool)
+                or profile_client_id <= 0):
+            raise SDKException('ScaleTarget', '101')
+        if not any(profile.get('entity', {}).get('clientId') == profile_client_id
+                   for profile in self.get_profiles()):
+            raise SDKException('ScaleTarget', '102', 'Profile does not belong to this target')
+        url = self._services['DELETE_SCALE_PROFILE'] % profile_client_id
+        flag, response = self._cvpysdk_object.make_request('DELETE', url)
+        if not flag:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+        data = response.json()
+        if not isinstance(data, dict) or 'errorCode' not in data:
+            raise SDKException('Response', '102')
+        if data['errorCode'] != 0:
+            raise SDKException('ScaleTarget', '102', data.get('errorMessage', str(data)))
+        self._commcell_object.clients.refresh()
 
     def _get_scale_target_properties(self) -> None:
         """Retrieve detailed properties for this scale target from the Commcell.
@@ -1176,7 +1323,8 @@ class ScaleTarget(object):
         This method allows updating specific properties of a scale target. Only the properties
         provided in kwargs will be updated; all other properties will retain their current values.
         After a successful update, the scale target object is automatically refreshed to reflect
-        the changes. Supports both Azure and AWS scale targets.
+        the changes. Supports Azure, AWS, and GCP scale targets. GCP regional settings
+        are preserved when changing the manager or other common settings.
 
         Args:
             **kwargs: Optional parameters to update, including:
@@ -1196,7 +1344,7 @@ class ScaleTarget(object):
                     - 'remove': Remove specified regions by region name from existing regions
                     - Invalid values raise SDKException
                 - access_node_names: List of access node client names to update. Each client will be fetched 
-                    and added as an access node with clientId and name
+                    and added with clientId and name (canonical clientName for GCP).
                 - fallback_scale_manager_client_name: Name of the fallback scale manager client to update (optional)
                 
                 For Azure Scale Target (type=1):
@@ -1323,6 +1471,9 @@ class ScaleTarget(object):
                     "name": node_name,
                     "_type_": 3
                 }
+                if self._type == ScaleTargetType.GCP_VM.value:
+                    access_node['clientName'] = access_node_client.client_name
+                    del access_node['name']
                 access_nodes.append(access_node)
         
         # Update fallback scale manager if fallback_scale_manager_client_name is provided
@@ -1472,7 +1623,9 @@ class ScaleTarget(object):
                 
                 amazon_target_details['regionSpecificDetails'] = region_specific_details
             
-            payload["amazonTargetDetails"] = amazon_target_details        
+            payload["amazonTargetDetails"] = amazon_target_details
+        elif self._type == ScaleTargetType.GCP_VM.value:
+            payload["gcpTargetDetails"] = copy.deepcopy(self._gcp_target_details)
 
         # Make API call
         api_endpoint = self._services['UPDATE_SCALE_TARGET'] % self._scale_target_id

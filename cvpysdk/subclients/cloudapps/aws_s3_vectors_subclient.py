@@ -30,7 +30,7 @@ AwsS3VectorsSubclient:
 
     _get_subclient_properties_json()    --  Gets the properties JSON of the subclient
 
-    content                             --  Gets/sets content as plain region path strings
+    content                             --  Gets/sets content as region/bucket path strings
 
     _set_content()                      --  Converts region paths to XML dicts and persists
 
@@ -38,7 +38,7 @@ AwsS3VectorsSubclient:
 
     _build_content_xml()                --  Build a CloudDBEntity XML string from region paths
 
-    _parse_region_name()                --  Extracts a region name from a CloudDBEntity XML dict
+    _parse_region_name()                --  Extracts a region/bucket path from a CloudDBEntity XML dict
 
     browse()                            --  Browse subclient backups
 
@@ -64,69 +64,79 @@ class AwsS3VectorsSubclient(CloudAppsSubclient):
     """
 
     @staticmethod
-    def _build_content_item(region_name: str) -> dict:
-        """Wrap a plain region name in the CloudDBEntity XML format expected by the API.
+    def _build_content_item(content_path: str) -> dict:
+        """Wrap a region/bucket path in the CloudDBEntity XML format expected by the API.
 
         Args:
-            region_name: Plain AWS region name, e.g. "us-east-1".
+            content_path: Region/bucket path, e.g. "us-east-1/vector-bucket".
 
         Returns:
             dict: A content path dict {"path": "<CloudDBEntity>...</CloudDBEntity>"}.
 
         #ai-gen-doc
         """
-        xml = (
-            f'<CloudDBEntity><children>'
-            f'<name>{region_name}</name>'
-            f'<path>/{region_name}</path>'
-            f'<displayName>{region_name}</displayName>'
-            f'<isContainer>true</isContainer>'
-            f'</children></CloudDBEntity>'
-        )
+        normalized_path = content_path.strip('/')
+        path_parts = normalized_path.split('/', 1)
+        if len(path_parts) == 2:
+            region_name, bucket_name = path_parts
+            child = (
+                f'<name>{bucket_name}</name>'
+                f'<path>/{normalized_path}</path>'
+                f'<displayName>{region_name} / {bucket_name}</displayName>'
+                f'<type>24</type>'
+                f'<workloadObjectType>24</workloadObjectType>'
+                f'<isContainer>true</isContainer>'
+            )
+        else:
+            child = (
+                f'<name>{normalized_path}</name>'
+                f'<path>/{normalized_path}</path>'
+                f'<displayName>{normalized_path}</displayName>'
+                f'<isContainer>true</isContainer>'
+            )
+
+        xml = f'<CloudDBEntity><children>{child}</children></CloudDBEntity>'
         return {"path": xml}
 
     @staticmethod
-    def _build_content_xml(region_names: List[str]) -> str:
-        """Build a single CloudDBEntity XML string with all region names as children.
-
-        Combines multiple region names into one "<CloudDBEntity>" element
-        with a "<children>" block per region, which is the format expected
-        by the AWS S3 Vectors instance creation API.
+    def _build_content_xml(content_paths: List[str]) -> str:
+        """Build a single CloudDBEntity XML string with bucket paths as children.
 
         Args:
-            region_names: List of plain AWS region name strings.
+            content_paths: Region/bucket paths to include in the payload.
 
         Returns:
-            str: A single XML string.
+            str: A single XML string matching the MachineBrowse content contract.
 
         #ai-gen-doc
         """
-        children = ''.join(
-            f'<children>'
-            f'<name>{region}</name>'
-            f'<path>/{region}</path>'
-            f'<displayName>{region}</displayName>'
-            f'<isContainer>true</isContainer>'
-            f'</children>'
-            for region in region_names
+        children = []
+        for content_path in content_paths:
+            children.append(
+                AwsS3VectorsSubclient._build_content_item(content_path)["path"]
+                .replace('<CloudDBEntity><children>', '')
+                .replace('</children></CloudDBEntity>', '')
+            )
+
+        return '<CloudDBEntity>{0}</CloudDBEntity>'.format(
+            ''.join(f'<children>{child}</children>' for child in children)
         )
-        return f'<CloudDBEntity>{children}</CloudDBEntity>'
 
     @staticmethod
     def _parse_region_name(path_dict: dict) -> Optional[str]:
-        """Extract the plain region name from a CloudDBEntity XML path dict.
+        """Extract a region/bucket path from a CloudDBEntity XML path dict.
 
         Args:
             path_dict: A content item dict returned by the API, containing
                        the CloudDBEntity XML string under the "path" key.
 
         Returns:
-            The region name string, or None if the XML cannot be parsed.
+            The region/bucket path without a leading slash, or None if parsing fails.
 
         #ai-gen-doc
         """
-        match = re.search(r'<name>([^<]+)</name>', path_dict.get('path', ''))
-        return match.group(1) if match else None
+        match = re.search(r'<path>([^<]+)</path>', path_dict.get('path', ''))
+        return match.group(1).lstrip('/') if match else None
 
     def _get_subclient_properties(self) -> None:
         """Retrieve the properties specific to the AWS S3 Vectors subclient.
@@ -158,50 +168,50 @@ class AwsS3VectorsSubclient(CloudAppsSubclient):
         }
         return subclient_json
 
-    def _set_content(self, region_names: Optional[List[str]] = None) -> None:
-        """Convert plain region names to CloudDBEntity XML dicts and persist via API.
+    def _set_content(self, content_paths: Optional[List[str]] = None) -> None:
+        """Convert region/bucket paths to CloudDBEntity XML dicts and persist via API.
 
         Args:
-            region_names: List of plain AWS region name strings.
+            content_paths: List of region/bucket paths.
                           Pass None or an empty list to clear content.
 
         #ai-gen-doc
         """
         self._s3vectors_content = [
-            self._build_content_item(name) for name in (region_names or [])
+            self._build_content_item(path) for path in (content_paths or [])
         ]
         self._set_subclient_properties("content", self._s3vectors_content)
 
     @property
     def content(self) -> List[str]:
-        """Get the AWS region names configured as content for this subclient.
+        """Get the region/bucket paths configured as content for this subclient.
 
         Returns:
-            list: A list of plain region name strings, e.g. ``["us-east-1", "ap-south-1"]``.
+            list: A list of paths, e.g. ``["us-east-1/vector-bucket"]``.
 
         #ai-gen-doc
         """
-        names = [self._parse_region_name(item) for item in self._s3vectors_content]
-        return [n for n in names if n is not None]
+        paths = [self._parse_region_name(item) for item in self._s3vectors_content]
+        return [path for path in paths if path is not None]
 
     @content.setter
-    def content(self, region_names: List[str]) -> None:
-        """Set the regions to back up for this AWS S3 Vectors subclient.
+    def content(self, content_paths: List[str]) -> None:
+        """Set the region/bucket paths to back up for this subclient.
 
         Args:
-            region_names: A non-empty list of plain AWS region name strings.
+            content_paths: A non-empty list of region/bucket path strings.
 
         Raises:
             SDKException: If region_names is not a non-empty list of strings.
 
         #ai-gen-doc
         """
-        if isinstance(region_names, list) and region_names and all(isinstance(n, str) for n in region_names):
-            self._set_content(region_names=region_names)
+        if isinstance(content_paths, list) and content_paths and all(isinstance(n, str) for n in content_paths):
+            self._set_content(content_paths=content_paths)
         else:
             raise SDKException(
                 'Subclient', '102',
-                'Subclient content should be a non-empty list of region name strings'
+                'Subclient content should be a non-empty list of region/bucket path strings'
             )
 
     def browse(self, *args: Any, **kwargs: Any) -> dict:
@@ -250,7 +260,10 @@ class AwsS3VectorsSubclient(CloudAppsSubclient):
                     'Subclient', '102',
                     'No content found in subclient; cannot derive restore paths'
                 )
-            paths = [f'/{name}' for name in region_names]
+            paths = [
+                path if path.startswith('/') else f'/{path}'
+                for path in region_names
+            ]
 
         return self._backupset_object._instance_object.restore_in_place(
             paths=paths,

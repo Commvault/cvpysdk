@@ -1071,7 +1071,8 @@ class ClientGroups(object):
             }
         return scgscope
 
-    def add(self, clientgroup_name: str, clients: list = [], **kwargs) -> 'ClientGroup':
+    def add(self, clientgroup_name: str, clients: list = [], *,
+            scale_profile_ids: Optional[List[int]] = None, **kwargs) -> 'ClientGroup':
         """Add a new Client Group to the Commcell.
 
         Creates a new client group with the specified name and adds the provided clients to it.
@@ -1081,6 +1082,8 @@ class ClientGroups(object):
             clientgroup_name: The name of the new client group to add.
             clients: A list of client names or a comma-separated string of client names to be added to the group.
                 Defaults to an empty list.
+            scale_profile_ids: Profile entity client IDs returned by the scale-profile API.
+                These profiles are not resolved through the regular clients collection.
             **kwargs: Optional keyword arguments for additional configuration. Supported keys include:
                 - clientgroup_description (str): Description of the client group. Default is "".
                 - enable_backup (bool): Enable or disable backup. Default is True.
@@ -1108,11 +1111,20 @@ class ClientGroups(object):
             ...     enable_backup=True
             ... )
             >>> print(f"Created client group: {new_group}")
+            >>> autoscale_group = client_groups.add(
+            ...     "AutoscaleNodes", clients=["static_node"], scale_profile_ids=[45])
 
         #ai-gen-doc
         """
         if not (isinstance(clientgroup_name, str) and
                 isinstance(kwargs.get('clientgroup_description', ''), str)):
+            raise SDKException('ClientGroup', '101')
+
+        if scale_profile_ids is None:
+            scale_profile_ids = []
+        if (not isinstance(scale_profile_ids, list)
+                or any(not isinstance(profile_id, int) or isinstance(profile_id, bool)
+                       or profile_id <= 0 for profile_id in scale_profile_ids)):
             raise SDKException('ClientGroup', '101')
 
         if not self.has_clientgroup(clientgroup_name):
@@ -1127,6 +1139,7 @@ class ClientGroups(object):
 
             for client in clients:
                 clients_list.append({'clientName': client})
+            clients_list.extend({'clientId': profile_id} for profile_id in dict.fromkeys(scale_profile_ids))
 
             smart_client_group = bool(kwargs.get('scg_rule'))
             if kwargs.get('scg_rule') is None:
