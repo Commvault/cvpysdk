@@ -2232,7 +2232,7 @@ class StoragePool(object):
             raise SDKException('Response', '101', response_string)
         self.refresh()
 
-    def add_media_agent(self, media_agent, storage = True, ddb = False) -> None:
+    def add_media_agent(self, media_agent, storage = True, ddb = False, shared_backup_locations = None, access_type = 'READ_WRITE') -> None:
         """Add a media agent to the storage pool.
 
         This method associates a media agent with the storage pool, allowing it to be used for storage operations.

@@ -736,6 +736,18 @@ class PlanConstants:
     DEFAULT_MIN_DOC_SIZE = 0
     DEFAULT_MAX_DOC_SIZE = 50
 
+    DATA_POSTURE_APPLICATION = 8
+    DATA_POSTURE_SEARCH_TYPE = "METADATA_ENTITY_EXTRACTION"
+    DEFAULT_DATA_POSTURE_SCHEDULE = {
+        "pattern": {
+            "scheduleFrequencyType": "DAILY",
+            "frequency": 1,
+            "startTime": 75600,
+            "timeZone": {"id": 1001, "name": "Client time zone"}
+        },
+        "name": "Every day at 9:00 PM  "
+    }
+
     PLAN_UPDATE_REQUEST_JSON = {
         7: {
             "ciPolicyInfo": {

@@ -346,6 +346,10 @@ EXCEPTION_DICT = {
         '101': 'Data type of the input(s) is not valid',
         '102': ''
     },
+    'DataPosture': {
+        '101': 'Data type of the input(s) is not valid',
+        '102': ''
+    },
     'Plan': {
         '101': 'Data type of the input(s) is not valid',
         '102': '',
@@ -668,6 +672,10 @@ EXCEPTION_DICT = {
         '102': ''
     },
     'RecoveryGroup': {
+        '101': 'Data type of the input(s) is not valid',
+        '102': 'Entity does not exist'
+    },
+    'RecoveryRunbook': {
         '101': 'Data type of the input(s) is not valid',
         '102': 'Entity does not exist'
     },

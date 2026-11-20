@@ -2530,14 +2530,7 @@ class Organization:
             str: Formatted string representing the company creation time.
         """
         time_epoch = self.organization_properties.get('orgCreationDateTime')
-        return (
-            datetime.fromtimestamp(time_epoch).strftime("%b %#d") +
-            (
-                datetime.fromtimestamp(time_epoch).strftime(" %Y")
-                if datetime.now().year != datetime.fromtimestamp(time_epoch).year
-                else ''
-            ) + datetime.fromtimestamp(time_epoch).strftime(", %#I:%M %p")
-        )
+        return datetime.fromtimestamp(time_epoch).strftime("%b %#d, %Y, %#I:%M:%S %p")
 
 
     @property

@@ -372,6 +372,8 @@ Commcell instance Attributes
 
     **discovery_overview**                -- Returns the instance of overview class of cloud discovery
 
+    **data_posture**                      -- Returns the Data Posture 360 container of page managers
+
 """
 
 from __future__ import absolute_import
@@ -397,6 +399,7 @@ from .activate import Activate
 from .activateapps.compliance_utils import ExportSets
 from .clouddiscovery.cloud_discovery import AzureDiscovery, AWSDiscovery, GCPDiscovery
 from .clouddiscovery.overview import CloudDiscoveryOverview
+from .dataposture.data_posture import DataPosture
 from .constants import UserRole
 from .activateapps.tco import CostAssessment
 from .services import get_services
@@ -777,6 +780,7 @@ class Commcell(object):
         self._aws_discovery = None
         self._gcp_discovery = None
         self._discovery_overview = None
+        self._data_posture = None
         self._commserv_details_loaded = False
         self._commserv_details_set = False
         self._job_logs_emails = []
@@ -3540,6 +3544,7 @@ class Commcell(object):
         self._aws_discovery = None
         self._gcp_discovery = None
         self._discovery_overview = None
+        self._data_posture = None
 
     def get_remote_cache(self, client_name: str) -> 'RemoteCache':
         """Retrieve the RemoteCache instance for a specified client.
@@ -6726,6 +6731,27 @@ class Commcell(object):
                 self._discovery_overview = CloudDiscoveryOverview(self)
 
             return self._discovery_overview
+        except AttributeError:
+            return USER_LOGGED_OUT_MESSAGE
+
+    @property
+    def data_posture(self) -> 'DataPosture':
+        """Get the Data Posture 360 container associated with this Commcell.
+
+        Returns:
+            DataPosture: Container exposing ``overview``, ``resources``, ``data_catalog``
+            and ``policies`` page managers.
+
+        Example:
+            >>> commcell = Commcell()
+            >>> score = commcell.data_posture.overview.get_risk_score()
+            >>> policy = commcell.data_posture.policies.get_policy('GDPR PHI')
+        """
+        try:
+            if self._data_posture is None:
+                self._data_posture = DataPosture(self)
+
+            return self._data_posture
         except AttributeError:
             return USER_LOGGED_OUT_MESSAGE
 

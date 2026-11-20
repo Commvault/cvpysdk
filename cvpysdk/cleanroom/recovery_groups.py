@@ -23,6 +23,12 @@ RecoveryGroups:     Class for representing all the recovery groups
 
 RecoveryGroup:      Class for a single recovery group selected, and to perform operations on that recovery group
 
+RecoveryRunbooks:   Class for representing all the V4 recovery runbooks on the Commcell (a recovery runbook
+                    is a distinct entity from a RecoveryGroup / the legacy Cleanroom runbook created via the
+                    ``Cleanroom/Runbook`` API)
+
+RecoveryRunbook:    Class for a single recovery runbook, and to perform operations/read details on it
+
 """
 from enum import Enum
 from json.decoder import JSONDecodeError
@@ -1223,3 +1229,478 @@ class RecoveryGroup:
             .get('crrResourcesInfo', {})
             .get('resources', [])
         )
+
+
+class RunbookType(Enum):
+    """
+    Enumeration representing the type of a recovery runbook.
+
+    ``MANUAL`` represents a runbook associated to a classic recovery group, while
+    ``CLEAN_ROOM`` represents a runbook associated to a cleanroom recovery group/target.
+
+    #ai-gen-doc
+    """
+    MANUAL = 'MANUAL'
+    CLEAN_ROOM = 'CLEAN_ROOM'
+
+
+class RecoveryRunbooks:
+    """
+    Manages and represents all the V4 recovery runbooks on the CommCell environment.
+
+    This class provides an interface to query and retrieve recovery runbook information,
+    allowing users to check for the existence of a specific recovery runbook by name and to
+    fetch a single ``RecoveryRunbook`` instance for further inspection.
+
+    Key Features:
+        - Initialization with a CommCell object
+        - Property to access all recovery runbooks (name to id mapping)
+        - Check for the existence of a recovery runbook by name
+        - Retrieve a single recovery runbook by name
+        - Refresh the recovery runbook information from the source
+
+    #ai-gen-doc
+    """
+
+    def __init__(self, commcell_object: 'Commcell') -> None:
+        """Initialize a RecoveryRunbooks object with the specified Commcell connection.
+
+        Args:
+            commcell_object: An instance of the Commcell class representing the active Commcell connection.
+
+        Example:
+            >>> from cvpysdk.commcell import Commcell
+            >>> commcell = Commcell('commcell_host', 'username', '<password>')
+            >>> recovery_runbooks = RecoveryRunbooks(commcell)
+            >>> print("RecoveryRunbooks object initialized successfully")
+
+        #ai-gen-doc
+        """
+        self._commcell_object = commcell_object
+        self._cvpysdk_object = commcell_object._cvpysdk_object
+
+        self._ALL_RECOVERY_RUNBOOKS_URL = commcell_object._services['ALL_RECOVERY_RUNBOOKS']
+        self._recovery_runbooks = None
+
+        self.refresh()
+
+    @property
+    def all_runbooks(self) -> Dict[str, int]:
+        """Get a dictionary of all recovery runbooks and their corresponding IDs.
+
+        Returns:
+            Dict[str, int]: A dictionary where each key is the name of a recovery runbook,
+            and each value is the runbook's unique ID.
+
+        Example:
+            >>> recovery_runbooks = RecoveryRunbooks(commcell_object)
+            >>> runbooks = recovery_runbooks.all_runbooks
+            >>> print(runbooks)
+            {'FS-Test1': 34, 'FS-Test3': 36}
+
+        #ai-gen-doc
+        """
+        return self._recovery_runbooks
+
+    def has_runbook(self, runbook_name: str) -> bool:
+        """Check if a recovery runbook with the specified name exists.
+
+        Args:
+            runbook_name: The name of the recovery runbook to check.
+
+        Returns:
+            True if the recovery runbook exists, False otherwise.
+
+        Raises:
+            SDKException: If the provided runbook_name is not a string.
+
+        Example:
+            >>> rr = RecoveryRunbooks(commcell_object)
+            >>> exists = rr.has_runbook("FS-Test1")
+            >>> print(f"Recovery runbook exists: {exists}")
+            # Output: Recovery runbook exists: True
+
+        #ai-gen-doc
+        """
+        if not isinstance(runbook_name, str):
+            raise SDKException('RecoveryRunbook', '101')
+
+        return self._recovery_runbooks and runbook_name in self._recovery_runbooks
+
+    def get(self, runbook_name: str) -> 'RecoveryRunbook':
+        """Retrieve a recovery runbook object by its name.
+
+        Args:
+            runbook_name: The name of the recovery runbook to retrieve.
+
+        Returns:
+            An instance of the RecoveryRunbook class corresponding to the specified runbook name.
+
+        Raises:
+            SDKException: If the runbook name is not a string or if no runbook exists with the given name.
+
+        Example:
+            >>> recovery_runbooks = RecoveryRunbooks(commcell_object)
+            >>> runbook = recovery_runbooks.get("FS-Test1")
+            >>> print(f"Retrieved runbook: {runbook}")
+
+        #ai-gen-doc
+        """
+        if not isinstance(runbook_name, str):
+            raise SDKException('RecoveryRunbook', '101')
+
+        if self.has_runbook(runbook_name):
+            return RecoveryRunbook(
+                self._commcell_object,
+                runbook_name,
+                self.all_runbooks[runbook_name]
+            )
+
+        raise SDKException('RecoveryRunbook', '102',
+                           'No recovery runbook exists with name: {0}'.format(runbook_name))
+
+    def refresh(self) -> None:
+        """Reload the recovery runbook information from the Commcell.
+
+        This method refreshes the internal state of the RecoveryRunbooks object, ensuring that
+        any changes to recovery runbooks on the Commcell are reflected in this instance.
+
+        Example:
+            >>> recovery_runbooks = RecoveryRunbooks(commcell_object)
+            >>> recovery_runbooks.refresh()
+            >>> print("Recovery runbooks have been refreshed.")
+
+        #ai-gen-doc
+        """
+        self._recovery_runbooks = self._get_recovery_runbooks()
+
+    def __str__(self) -> str:
+        """Return a string representation of all recovery runbooks.
+
+        Returns:
+            A string containing the names of all recovery runbooks managed by this instance.
+
+        #ai-gen-doc
+        """
+        representation_string = '{:^5}\t{:^20}\n\n'.format('S. No.', 'RecoveryRunbook')
+
+        for index, runbook in enumerate(self._recovery_runbooks):
+            sub_str = '{:^5}\t{:20}\n'.format(
+                index + 1,
+                runbook
+            )
+            representation_string += sub_str
+
+        return representation_string.strip()
+
+    def _get_recovery_runbooks(self) -> Dict[str, int]:
+        """Retrieve all recovery runbooks on the Commcell.
+
+        Returns:
+            dict: A dictionary mapping recovery runbook names to their corresponding IDs.
+                Example:
+                    {
+                        "FS-Test1": 34,
+                        "FS-Test3": 36
+                    }
+
+        Raises:
+            SDKException: If the response is empty or the request is not successful.
+
+        #ai-gen-doc
+        """
+        flag, response = self._cvpysdk_object.make_request('GET', self._ALL_RECOVERY_RUNBOOKS_URL)
+
+        if flag:
+            try:
+                json_resp = response.json()
+
+                return {runbook['name']: runbook['id'] for runbook in json_resp.get('runbooks', [])}
+            except (JSONDecodeError, KeyError):
+                raise SDKException('Response', '102')
+        else:
+            raise SDKException('Response', '101', self._commcell_object._update_response_(response.text))
+
+
+class RecoveryRunbook:
+    """
+    Class for managing and reading details of a single V4 recovery runbook.
+
+    The RecoveryRunbook class provides an interface for fetching a recovery runbook's
+    configuration (``runbookInfo``) along with the ordered list of its execution steps
+    (``runbookStepsInfo``), such as resource priority phases and individual recover/restore
+    workload steps.
+
+    Key Features:
+        - Initialization with commcell object, runbook name and id
+        - Access to runbook properties (id, name, type, sub type, state, timestamps, etc.)
+        - Access to the associated recovery group details
+        - Access to the raw ordered list of runbook steps
+        - Leaf step traversal and monitor summary counts
+        - Refresh of runbook properties
+
+    #ai-gen-doc
+    """
+
+    # stepState (integer enum code) -> monitor bucket; codes not listed count as 'notStarted'
+    _STATE_BUCKETS = {
+        **dict.fromkeys((8, 12, 512, 7, 14, 519, 10), 'completed'),   # Completed, CleanedUp, Excused_BitMask,
+                                                                       # CompletedWithErrors, RecoveredWithThreat,
+                                                                       # CWE_Excused, PartiallyComplete
+        3: 'inProgress',                                              # Running
+        **dict.fromkeys((1, 2, 6, 9, 256, 260, 264, 263), 'waiting'),  # WaitingForUserInput,
+                                                                       # WaitingForUserConfirmation, Suspended,
+                                                                       # WaitingOnDepedency, WaitingConfirmation_*
+        **dict.fromkeys((4, 11, 13, 516), 'failed'),                   # Failed, MarkAsFailed, CleanedUpFailed,
+                                                                       # Failed_Excused
+        5: 'skipped',                                                  # Skipped
+    }
+
+    def __init__(self, commcell_object: 'Commcell', runbook_name: str,
+                 runbook_id: Optional[int] = None) -> None:
+        """Initialize a RecoveryRunbook instance.
+
+        Args:
+            commcell_object: An instance of the Commcell class representing the active Commcell connection.
+            runbook_name: The name of the recovery runbook to manage.
+            runbook_id: Optional; the unique identifier of the recovery runbook. If not provided,
+                it is resolved automatically using the RecoveryRunbooks class.
+
+        Example:
+            >>> commcell = Commcell('hostname', 'username', 'password')
+            >>> recovery_runbook = RecoveryRunbook(commcell, 'FS-Test1')
+            >>> # With a specific runbook ID
+            >>> recovery_runbook = RecoveryRunbook(commcell, 'FS-Test1', runbook_id=34)
+
+        #ai-gen-doc
+        """
+        self._commcell_object = commcell_object
+        self._cvpysdk_object = commcell_object._cvpysdk_object
+        self.runbook_name = runbook_name
+
+        if runbook_id is not None:
+            self._runbook_id = int(runbook_id)
+        else:
+            self._runbook_id = RecoveryRunbooks(commcell_object).all_runbooks[runbook_name]
+
+        self._RECOVERY_RUNBOOK_URL = commcell_object._services['RECOVERY_RUNBOOK'] % self._runbook_id
+
+        self._runbook_info = {}
+        self._runbook_steps_info = []
+        self.refresh()
+
+    @property
+    def id(self) -> int:
+        """Get the unique identifier of the recovery runbook.
+
+        Returns:
+            The recovery runbook ID as an integer.
+
+        #ai-gen-doc
+        """
+        return int(self._runbook_id)
+
+    @property
+    def name(self) -> str:
+        """Get the name of the recovery runbook.
+
+        Returns:
+            The name of this RecoveryRunbook as a string.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info.get('runbookName', self.runbook_name)
+
+    @property
+    def type(self) -> str:
+        """Get the type of the recovery runbook (for example, ``MANUAL`` or ``CLEAN_ROOM``).
+
+        Returns:
+            The runbook type as a string.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info.get('type')
+
+    @property
+    def sub_type(self) -> str:
+        """Get the sub type of the recovery runbook (for example, ``DEFAULT``).
+
+        Returns:
+            The runbook sub type as a string.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info.get('runbookSubType')
+
+    @property
+    def state(self) -> str:
+        """Get the current execution state of the recovery runbook (for example, ``NotStarted``).
+
+        Returns:
+            The runbook state as a string.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info.get('runbookState')
+
+    @property
+    def is_template(self) -> bool:
+        """Check whether this recovery runbook is a template.
+
+        Returns:
+            True if the runbook is a template, False otherwise.
+
+        #ai-gen-doc
+        """
+        return bool(self._runbook_info.get('isTemplate', False))
+
+    @property
+    def created_time(self) -> int:
+        """Get the epoch timestamp at which the recovery runbook was created.
+
+        Returns:
+            The creation time as an epoch integer.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info.get('created')
+
+    @property
+    def modified_time(self) -> int:
+        """Get the epoch timestamp at which the recovery runbook was last modified.
+
+        Returns:
+            The last modified time as an epoch integer.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info.get('modified')
+
+    @property
+    def recovery_group_name(self) -> Optional[str]:
+        """Get the name of the recovery group associated with this recovery runbook.
+
+        Returns:
+            The recovery group name as a string, or None if not associated with a recovery group.
+
+        #ai-gen-doc
+        """
+        recovery_group = self._runbook_info.get('recoveryRunbook', {}).get('recoveryGroup', {})
+        return recovery_group.get('clientGroupName')
+
+    @property
+    def recovery_group_id(self) -> Optional[int]:
+        """Get the id of the recovery group associated with this recovery runbook.
+
+        Returns:
+            The recovery group id as an integer, or None if not associated with a recovery group.
+
+        #ai-gen-doc
+        """
+        recovery_group = self._runbook_info.get('recoveryRunbook', {}).get('recoveryGroup', {})
+        client_group_id = recovery_group.get('clientGroupId')
+        return int(client_group_id) if client_group_id is not None else None
+
+    @property
+    def runbook_info(self) -> Dict[str, Any]:
+        """Get the raw ``runbookInfo`` dictionary as returned by the Commcell.
+
+        Returns:
+            The raw runbook info dictionary.
+
+        #ai-gen-doc
+        """
+        return self._runbook_info
+
+    @property
+    def runbook_steps_info(self) -> List[Dict[str, Any]]:
+        """Get the raw ordered list of runbook steps (``runbookStepsInfo``) as returned by the Commcell.
+
+        Each top level entry represents a priority phase (or container step), which may itself
+        contain nested ``runbookStepsInfo`` entries for the individual recover/restore workload steps.
+
+        Returns:
+            The raw list of runbook step dictionaries.
+
+        #ai-gen-doc
+        """
+        return self._runbook_steps_info
+
+    def iter_leaf_steps(self):
+        """Refresh runbook steps and yield only executable (leaf) steps via iterative DFS.
+
+        Yields:
+            Dict[str, Any]: Each leaf step dictionary.
+
+        #ai-gen-doc
+        """
+        self.refresh()
+        pending_steps = list(reversed(self._runbook_steps_info))
+
+        while pending_steps:
+            step = pending_steps.pop()
+            if not step:
+                continue
+
+            children = step.get('runbookStepsInfo') or []
+            if children:
+                pending_steps.extend(reversed(children))
+            else:
+                yield step
+
+    def get_monitor_summary(self) -> Dict[str, int]:
+        """Calculate the Runbook monitor summary (leaf step counts per status bucket).
+
+        Returns:
+            Dict[str, int]: ``total``, ``completed``, ``inProgress``, ``waiting``, ``failed``,
+            ``skipped`` and ``notStarted`` counts.
+
+        #ai-gen-doc
+        """
+        summary = {'total': 0, 'completed': 0, 'inProgress': 0, 'waiting': 0,
+                   'failed': 0, 'skipped': 0, 'notStarted': 0}
+
+        for step in self.iter_leaf_steps():
+            summary['total'] += 1
+            summary[self._STATE_BUCKETS.get(step.get('stepState'), 'notStarted')] += 1
+
+        return summary
+
+    def refresh(self) -> None:
+        """Reload the recovery runbook properties and steps from the Commcell.
+
+        Example:
+            >>> recovery_runbook = RecoveryRunbook(commcell_object, 'FS-Test1')
+            >>> recovery_runbook.refresh()
+            >>> print("Recovery runbook properties have been refreshed.")
+
+        #ai-gen-doc
+        """
+        self._runbook_info, self._runbook_steps_info = self._get_runbook_properties()
+
+    def _get_runbook_properties(self) -> 'tuple[Dict[str, Any], List[Dict[str, Any]]]':
+        """Fetch the recovery runbook's info and steps from the Commcell.
+
+        Returns:
+            A tuple of (runbook_info, runbook_steps_info).
+
+        Raises:
+            SDKException: If the response is empty or the request is not successful.
+
+        #ai-gen-doc
+        """
+        flag, response = self._cvpysdk_object.make_request('GET', self._RECOVERY_RUNBOOK_URL)
+
+        if flag:
+            try:
+                json_resp = response.json()
+
+                if not json_resp:
+                    raise SDKException('Response', '102')
+
+                return json_resp.get('runbookInfo', {}), json_resp.get('runbookStepsInfo', [])
+            except JSONDecodeError:
+                raise SDKException('Response', '102')
+        else:
+            raise SDKException('Response', '101', self._commcell_object._update_response_(response.text))

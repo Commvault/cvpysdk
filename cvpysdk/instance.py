@@ -3879,68 +3879,54 @@ class Instances(object):
         else:
             raise SDKException('Response', '101', self._update_response_(response.text))
 
-    def add_gcp_firestore_instance(self, instance_name, plan_name, credential_name, db_names,
-                                    project_id=None, project_name=None, project_number=None,
-                                    region_name=None, region_commvault_id=None):
-        """Add a new GCPFirestore Cloud Apps instance to the Commcell.
-
-        Creates a GCPFirestore instance using the V4 AI API.
-        The caller provides plain database name strings which are internally
-        wrapped into the CloudDBEntity XML format.
+    @staticmethod
+    def add_gcp_firestore_instance(
+            commcell, instance_name: str, plan_name: str, credential_name: str, db_names: list,
+            project_id: str = None, project_name: str = None, project_number: str = None,
+            region_name: str = None, region_commvault_id: int = None) -> 'Instance':
+        """Create a GCP Firestore cloud connection and instance without an existing agent.
 
         Args:
-            instance_name (str):            Name for the new GCPFirestore instance.
-            plan_name (str):                Name of the plan to associate with the instance.
-            credential_name (str):          Name of the credential entity (GCP service account credential).
-                                            Velocity workloads use the same entity for both credential and client.
-                                            It's id and name are used as the "account" field in the API payload.
-            db_names (list):                List of GCPFirestore database name strings to
-                                            back up, e.g. ["MY_DB", "ANOTHER_DB"].
-            project_id (str, optional):     GCP project ID (e.g., "gc-rds-sql-mysql")
-            project_name (str, optional):   GCP project name (e.g., "dev-gcp-databases")
-            project_number (str, optional): GCP project number (e.g., "984080636835")
-            region_name (str, optional):    GCP region name (e.g., "asia-south1")
-            region_commvault_id (int, optional): Commvault region ID (e.g., 120 for asia-south1)
+            commcell: Authenticated Commcell object.
+            instance_name (str): Name for the Cloud Apps client and instance.
+            plan_name (str): Name of the plan to associate with the instance.
+            credential_name (str): Name of the GCP service-account credential.
+            db_names (list): Firestore content paths to protect.
+            project_id (str, optional): GCP project ID.
+            project_name (str, optional): GCP project name.
+            project_number (str, optional): GCP project number.
+            region_name (str, optional): GCP region name.
+            region_commvault_id (int, optional): Commvault region ID.
 
         Returns:
-            Instance: The newly created GCPFirestore instance object.
+            Instance: The created GCP Firestore instance.
 
         Raises:
-            SDKException: If the plan or credential does not exist, if instance
-                          creation fails, or the server returns an error.
+            SDKException: If prerequisites are absent, the API call fails, or the
+                created client and instance do not appear within 60 seconds.
 
         Example:
-            >>> instance = instances.add_gcp_firestore_instance(
-            ...     instance_name="MyFirestoreInstance",
-            ...     plan_name="MyPlan",
-            ...     credential_name="MyGCPCredential",
-            ...     db_names=["database1", "database2"],
-            ...     project_id="my-project",
-            ...     project_name="My Project",
-            ...     project_number="123456789",
-            ...     region_name="asia-south1",
-            ...     region_commvault_id=120
+            >>> instance = Instances.add_gcp_firestore_instance(
+            ...     commcell, instance_name="MyFirestoreInstance", plan_name="MyPlan",
+            ...     credential_name="MyGCPCredential", db_names=["asia-south1/database1"]
             ... )
-
-        #ai-gen-doc
         """
         from .subclients.cloudapps.gcp_firestore_subclient import GCPFirestoreSubclient
 
-        if not self._commcell_object.plans.has_plan(plan_name):
+        if not commcell.plans.has_plan(plan_name):
             raise SDKException(
-                'Instance', '102',
+                'Commcell', '102',
                 'Plan "{0}" does not exist in the Commcell'.format(plan_name)
             )
 
-        if not self._commcell_object.credentials.has_credential(credential_name):
+        if not commcell.credentials.has_credential(credential_name):
             raise SDKException(
-                'Instance', '102',
+                'Commcell', '102',
                 'Credential "{0}" does not exist in the Commcell'.format(credential_name)
             )
 
-        plan = self._commcell_object.plans.get(plan_name)
-        credential = self._commcell_object.credentials.get(credential_name)
-
+        plan = commcell.plans.get(plan_name)
+        credential = commcell.credentials.get(credential_name)
         content = GCPFirestoreSubclient._build_content_xml(db_names)
 
         request_json = {
@@ -3961,56 +3947,69 @@ class Instances(object):
             "useResourcePoolInfo": True
         }
 
-        # Add custom properties if provided
-        if project_id or project_name or project_number:
-            import json
-            custom_props = {}
-            if project_id:
-                custom_props["project_id"] = project_id
-            if project_name:
-                custom_props["project_name"] = project_name
-            if project_number:
-                custom_props["project_number"] = project_number
-            
+        custom_properties = {
+            key: value for key, value in {
+                "project_id": project_id,
+                "project_name": project_name,
+                "project_number": project_number,
+            }.items() if value
+        }
+        if custom_properties:
             request_json["customProperties"] = {
                 "nameValues": [
                     {
                         "name": "WorkloadInstanceCustomProperties",
-                        "value": json.dumps(custom_props)
+                        "value": json.dumps(custom_properties)
                     }
                 ]
             }
 
-        # Add region if provided
         if region_name and region_commvault_id:
             request_json["region"] = {
                 "id": int(region_commvault_id),
                 "name": region_name
             }
 
-        flag, response = self._cvpysdk_object.make_request(
-            'POST', self._services['ADD_GCP_FIRESTORE_INSTANCE'], request_json
+        flag, response = commcell._cvpysdk_object.make_request(
+            'POST', commcell._services['ADD_GCP_FIRESTORE_INSTANCE'], request_json
         )
 
-        if flag:
-            if response.json():
-                response_data = response.json()
-                if 'id' in response_data and 'name' in response_data:
-                    self.refresh()
-                    return self.get(response_data['name'])
-                elif 'errorMessage' in response_data:
-                    raise SDKException(
-                        'Instance', '102',
-                        'Failed to create GCPFirestore instance\nError: "{0}"'.format(
-                            response_data['errorMessage']
-                        )
-                    )
-                else:
-                    raise SDKException('Response', '102')
-            else:
-                raise SDKException('Response', '102')
-        else:
-            raise SDKException('Response', '101', self._update_response_(response.text))
+        if not flag:
+            raise SDKException('Response', '101', commcell._update_response_(response.text))
+
+        if not response.json():
+            raise SDKException('Response', '102')
+
+        response_data = response.json()
+        if 'errorMessage' in response_data:
+            raise SDKException(
+                'Commcell', '102',
+                'Failed to create GCPFirestore instance\nError: "{0}"'.format(
+                    response_data['errorMessage']
+                )
+            )
+
+        if 'id' not in response_data or 'name' not in response_data:
+            raise SDKException('Response', '102')
+
+        for attempt in range(12):
+            commcell.clients.refresh()
+            if commcell.clients.has_client(instance_name):
+                client = commcell.clients.get(instance_name)
+                agent = client.agents.get('cloud apps')
+                agent.instances.refresh()
+                if agent.instances.has_instance(response_data['name']):
+                    return agent.instances.get(response_data['name'])
+            if attempt < 11:
+                time.sleep(5)
+
+        raise SDKException(
+            'Commcell', '102',
+            'GCPFirestore instance "{0}" was created (API returned id={1}) but '
+            'its Cloud Apps client did not appear in the Commcell after 60s.'.format(
+                response_data['name'], response_data['id']
+            )
+        )
 
     def add_redshift_instance(self, instance_name, **instance_options):
         """Adds a new Amazon Redshift Instance to the given Client.

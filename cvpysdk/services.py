@@ -784,6 +784,8 @@ SERVICES_DICT_TEMPLATE = {
     'RECOVERY_ENTITY': '{0}RecoveryEntity/%s?getSubResources=true',
     'RECOVERY_GROUP_RECOVERY_ENTITY': '{0}RecoveryGroup/%s/entity/%s',
     'RECOVERY_GROUP_THREATS_COUNT': '{0}RecoveryGroup/%s/KPI',
+    'ALL_RECOVERY_RUNBOOKS': '{0}V4/RecoveryRunbook',
+    'RECOVERY_RUNBOOK': '{0}V4/RecoveryRunbook/%s?getSteps=true',
 
     'ADCOMPAREID': '{0}/ActiveDirectory/Subclient/%s/Comparison',
 
@@ -855,6 +857,31 @@ SERVICES_DICT_TEMPLATE = {
     'GET_RESOURCES': '{0}Asset/Search',
 
     'GET_RESOURCE_TCO': '{0}Asset/TCO',
+
+    # Data Posture 360 - Overview
+    'DATA_POSTURE_SCAN_COVERAGE': '{0}DatasecurityGroup/Overview/ScanCoverage',
+    'DATA_POSTURE_RISK_SCORE': '{0}DatasecurityGroup/Overview/RiskScore',
+    'DATA_POSTURE_DATA_CATEGORIES': '{0}DatasecurityGroup/Overview/DataCategories',
+    'DATA_POSTURE_RISK_OVERVIEW': '{0}DatasecurityGroup/Overview/RiskOverview',
+    'DATA_POSTURE_RISK_OVERVIEW_BY_REGION': '{0}DatasecurityGroup/Overview/RiskOverviewByRegion',
+    'DATA_POSTURE_RESOURCES': '{0}DatasecurityGroup/Resources?limit=%s',
+    'DATA_POSTURE_RESOURCES_PAGE': '{0}DatasecurityGroup/Resources?start=%s&limit=%s&sort=resourceName%%3A1&fl=resource',
+    'DATA_POSTURE_RISK_CATEGORY_ENTITIES': '{0}DatasecurityGroup/RiskCategoriesEntities',
+    'DATA_POSTURE_DATA_CATALOG_SEARCH': '{0}dcube/dynamicfederated/%s/%s/default?isDataSecurity=true',
+    'RISK_ANALYSIS_POLICY_OVERVIEW': '{0}RiskAnalysis/Policy/Overview',
+    'RISK_ANALYSIS_WORKLOAD_VIOLATIONS': '{0}RiskAnalysis/Policy/WorkloadViolations',
+    'RISK_ANALYSIS_POLICY_BY_GUID': '{0}RiskAnalysis/Policy?start=0&limit=-1&fl=policyList.policy.policyId'
+                                    '&fq=policyList.policy.GUID%%3Aeq%%3A%s',
+
+    # Data Posture 360 - Policies
+    'RISK_ANALYSIS_POLICIES': '{0}RiskAnalysis/Policy?start=0&limit=%s&fl=policyList.policy.policyId'
+                              '%%2CpolicyList.policy.policyName%%2CpolicyList.severity%%2CpolicyList.category'
+                              '%%2CpolicyList.resources%%2CpolicyList.violations%%2CpolicyList.type',
+    'RISK_ANALYSIS_POLICY_ADD': '{0}RiskAnalysis/Policy',
+    'RISK_ANALYSIS_POLICY': '{0}RiskAnalysis/Policy/%s',
+    'RISK_ANALYSIS_POLICY_RESOURCES': '{0}RiskAnalysis/Policy/%s/Resources',
+    'RISK_ANALYSIS_POLICY_AGGREGATE': '{0}V4/RISK_ANALYSIS_POLICY/aggregate?groupBy=%s&func=count',
+
     'VALIDATE_AWS_CONNECTION': '{0}/V4/Cloud/CloudConnection/credentials/validate',
 
     'VALIDATE_CLOUD_CONNECTION_CREDENTIAL': '{0}/V4/Cloud/CloudConnection/credentials/validate',

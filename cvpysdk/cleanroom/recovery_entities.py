@@ -238,6 +238,44 @@ class RecoveryEntities:
                 return True
         return False
 
+    def has_active_sub_entity_with_workload(self, entity_id: int, workload_name: str) -> bool:
+        """Check if the given entity has a sub-entity of the given workload that is not skipped for recovery.
+
+        Args:
+            entity_id: The unique integer ID of the recovery entity to check.
+            workload_name: The workload name to check for (e.g. 'SQL_SERVER'), must be a
+                value present in the WORKLOADS dict.
+
+        Returns:
+            bool: True if a matching, non-skipped sub-entity is found, False otherwise.
+
+        Raises:
+            SDKException: If workload_name is not a recognized workload.
+
+        Example:
+            >>> recovery_entities = RecoveryEntities(recovery_group, commcell)
+            >>> if recovery_entities.has_active_sub_entity_with_workload(entity_id, 'SQL_SERVER'):
+            ...     gateway_present = True
+
+        #ai-gen-doc
+        """
+        if workload_name not in WORKLOADS.values():
+            raise SDKException('RecoveryEnity', '102',
+                                'Invalid workload name: {0}'.format(workload_name))
+
+        entity = self.get(entity_id)
+        if entity.skip_recovery or not entity.has_sub_entities or not entity.sub_entities:
+            return False
+
+        for sub_entity in entity.sub_entities:
+            sub_workload = sub_entity.get('workload')
+            if (sub_workload is not None
+                    and WORKLOADS.get(sub_workload) == workload_name
+                    and not sub_entity.get('skipRecovery', False)):
+                return True
+        return False
+
+
 class RecoveryEntity:
     """
     Represents a recovery entity within a recovery group, providing access to its properties,
@@ -307,6 +345,8 @@ class RecoveryEntity:
 
         self._recovery_config_dict = None
         self._recovery_image = None
+        self._skip_recovery = False
+        self._has_sub_entities = False
 
         self._properties = None
 
@@ -404,6 +444,8 @@ class RecoveryEntity:
                 self._recovery_image = self._properties.get('recoveryConfiguration', {}).get('imageDetails', {}).get('vmTemplate', {}).get('name')
                 if 'subEntities' in self._properties:
                     self._sub_entities = self._properties.get('subEntities', {})
+                self._skip_recovery = self._properties.get('skipRecovery')
+                self._has_sub_entities = self._properties.get('hasRecoverySubEntities')
 
             except JSONDecodeError:
                 raise SDKException('Response', '101', 'Failed to decode JSON from the response.')
@@ -934,3 +976,51 @@ class RecoveryEntity:
         #ai-gen-doc
         """
         return self._file_share_URL
+
+    @property
+    def file_share_URL(self) -> str:
+        """Get the file share URL associated with this recovery entity.
+
+        Returns:
+            str: The URL of the file share used for this recovery entity.
+
+        Example:
+            >>> entity = RecoveryEntity()
+            >>> url = entity.file_share_URL
+            >>> print("File share url:", url)
+
+        #ai-gen-doc
+        """
+        return self._file_share_URL
+
+    @property
+    def skip_recovery(self):
+        """Get the skip recovery status for this recovery entity.
+
+        Returns:
+            bool: True if recovery is skipped, False otherwise.
+
+        Example:
+            >>> entity = RecoveryEntity()
+            >>> skip_status = entity.skip_recovery
+            >>> print(f"Skip recovery status: {skip_status}")
+
+        #ai-gen-doc
+        """
+        return self._skip_recovery
+
+    @property
+    def has_sub_entities(self) -> bool:
+        """Check if the recovery entity has sub-entities.
+
+        Returns:
+            bool: True if the entity has sub-entities, False otherwise.
+
+        Example:
+            >>> entity = RecoveryEntity()
+            >>> has_subs = entity.has_sub_entities()
+            >>> print(f"Has sub-entities: {has_subs}")
+
+        #ai-gen-doc
+        """
+        return self._has_sub_entities

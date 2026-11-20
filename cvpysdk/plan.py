@@ -58,6 +58,8 @@ Plans
 
     add_risk_analysis_dc_plan() --  Adds Risk Analysis data classification plan to the commcell
 
+    add_data_posture_plan()     --  Creates a Data Posture 360 plan
+
     get_supported_solutions()   --  returns the supported solutions for plans
 
     add_archiver_plan()         --  Adds a new archiver plan to the commcell
@@ -125,6 +127,10 @@ Plan
     edit_plan()                 --  edit plan options
 
     edit_risk_analysis_dc_plan()--  Edit Risk Analysis Data Classification Plan options
+
+    update_data_posture_plan()  --  Updates a Data Posture 360 plan
+
+    get_data_posture_plan_properties() -- Gets Data Posture 360 plan details
 
     update_security_associations() -- to update security associations of a plan
 
@@ -279,6 +285,76 @@ if TYPE_CHECKING:
 from functools import reduce
 ARCHIVER_PLAN_MIN_RETENTION = 1825  # 5 years in days
 PLAN_ENTITY_TYPE = 158 # Entity type id for plan``
+
+
+def _get_data_posture_entity_detection(commcell: 'Commcell', options: Dict[str, Any]) -> Dict[str, List[Dict[str, int]]]:
+    """Build Data Posture entity references from names or ids, preserving caller order."""
+    detection = {}
+    entity_manager = None
+    for field, names_key, ids_key in (
+            ('entities', 'entity_list', 'entity_ids'),
+            ('classifiers', 'classifier_list', 'classifier_ids')):
+        if names_key in options and ids_key in options:
+            raise SDKException('Plan', '102', f'Pass either {names_key} or {ids_key}, not both')
+        if ids_key in options:
+            ids = options[ids_key]
+            if not isinstance(ids, list) or any(
+                    not isinstance(value, int) or isinstance(value, bool) or value <= 0 for value in ids):
+                raise SDKException('Plan', '101')
+        elif names_key in options:
+            names = options[names_key]
+            if not isinstance(names, list) or any(not isinstance(name, str) or not name.strip() for name in names):
+                raise SDKException('Plan', '101')
+            ids = []
+            if names:
+                if entity_manager is None:
+                    entity_manager = commcell.activate.entity_manager()
+                ids = entity_manager.get_entity_ids(names)
+        else:
+            continue
+        detection[field] = [{'id': value} for value in ids]
+    return detection
+
+
+def _validate_data_posture_options(options: Dict[str, Any]) -> None:
+    """Validate Data Posture plan options."""
+    supported = {
+        'entity_list', 'entity_ids', 'classifier_list', 'classifier_ids', 'schedule',
+        'include_docs', 'exclude_path', 'min_doc_size', 'max_doc_size', 'enable_ocr', 'ocr_language'
+    }
+    unknown = set(options) - supported
+    if unknown:
+        raise SDKException('Plan', '102', f'Unsupported Data Posture options: {", ".join(sorted(unknown))}')
+    if 'include_docs' in options and not isinstance(options['include_docs'], str):
+        raise SDKException('Plan', '101')
+    if 'exclude_path' in options and (
+            not isinstance(options['exclude_path'], list) or
+            any(not isinstance(path, str) for path in options['exclude_path'])):
+        raise SDKException('Plan', '101')
+    for key in ('min_doc_size', 'max_doc_size', 'ocr_language'):
+        if key in options and (not isinstance(options[key], int) or isinstance(options[key], bool)):
+            raise SDKException('Plan', '101')
+        if key in options and options[key] < 0:
+            raise SDKException('Plan', '102', f'{key} cannot be negative')
+    if options.get('min_doc_size', 0) > options.get('max_doc_size', float('inf')):
+        raise SDKException('Plan', '102', 'Minimum document size is larger than the maximum')
+    if 'enable_ocr' in options and not isinstance(options['enable_ocr'], bool):
+        raise SDKException('Plan', '101')
+    if 'schedule' in options:
+        schedule = options['schedule']
+        if not isinstance(schedule, dict) or not isinstance(schedule.get('pattern'), dict):
+            raise SDKException('Plan', '101')
+        pattern = schedule['pattern']
+        if not isinstance(schedule.get('name'), str) or not pattern.get('scheduleFrequencyType'):
+            raise SDKException('Plan', '102', 'A schedule needs a name and a frequency type')
+        for key in ('frequency', 'startTime'):
+            value = pattern.get(key)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise SDKException('Plan', '101')
+        if pattern['frequency'] < 1 or not 0 <= pattern['startTime'] < 86400:
+            raise SDKException('Plan', '102', 'Invalid schedule frequency or start time')
+
+
 class PlanTypes(Enum):
     """Class Enum to represent different plan types
 
@@ -1155,7 +1231,7 @@ class Plans(object):
 
         Args:
             plan_type (str): Type of plan ['DLO', 'Server', 'Laptop', 'Database', 'FSServer', 'FSIBMiVTL', 'Snap', 'VSAServer', 'VSAReplication',
-                                            'ExchangeUser', 'ExchangeJournal', 'Office365', 'Dynamics365', 'DataClassification', 'Archiver']
+                                            'ExchangeUser', 'ExchangeJournal', 'Office365', 'Dynamics365', 'DataClassification', 'DataSecurity', 'Archiver']
             company_name (str): To filter plans based on the company. For Commcell, company_name = 'Commcell'. Default will return all plans
 
         Returns:
@@ -1183,7 +1259,7 @@ class Plans(object):
 
         if plan_type_lower not in ["dlo", "server", "laptop", "database", "fsserver", "fsibmivtl", "snap",
                                    "vsaserver", "vsareplication", "exchangeuser", "exchangejournal",
-                                   "office365", "dynamics365", "dataclassification", "archiver"]:
+                                   "office365", "dynamics365", "dataclassification", "datasecurity", "archiver"]:
             raise SDKException('Plan', '102', 'Invalid Plan Type Passed as Parameter')
 
         params = f"fq=plans.subtype%3Ain%3A{plan_type}&fl=plans.plan.planId%2Cplans.plan.planName%2Cplans.subtype%2Cplans.type"
@@ -1299,21 +1375,20 @@ class Plans(object):
 
                 flag, response = self._cvpysdk_object.make_request('DELETE', delete_plan)
 
-                error_code = 0
-
                 if flag:
-                    if 'error' in response.json():
-                        if isinstance(response.json()['error'], list):
-                            error_code = response.json()['error'][0]['status']['errorCode']
-                        else:
-                            error_code = response.json()['errorCode']
+                    response_json = response.json()
+                    if not response_json:
+                        raise SDKException('Response', '102')
+                    error_info = response_json
+                    if isinstance(response_json.get('error'), list):
+                        error_info = response_json['error'][0]['status']
+                    elif isinstance(response_json.get('error'), dict):
+                        error_info = response_json['error']
+                    error_code = error_info.get('errorCode', 0)
 
                     if error_code != 0:
                         o_str = 'Failed to delete plan'
-                        if isinstance(response.json()['error'], list):
-                            error_message = response.json()['error'][0]['status']['errorMessage']
-                        else:
-                            error_message = response.json()['errorMessage']
+                        error_message = error_info.get('errorMessage', '')
                         o_str += '\nError: "{0}"'.format(error_message)
                         raise SDKException('Plan', '102', o_str)
                     else:
@@ -2462,6 +2537,87 @@ class Plans(object):
             response_string = self._update_response_(response.text)
             raise SDKException('Response', '101', response_string)
 
+    def add_data_posture_plan(
+            self, plan_name: str, entity_list: Optional[List[str]] = None, **kwargs: Any) -> 'Plan':
+        """Create a Data Posture 360 plan.
+
+        Args:
+            plan_name: Unique plan name.
+            entity_list: Names of the entities to detect. Alternatively pass ``entity_ids``.
+            **kwargs: Optional DC-plan settings: ``entity_ids`` (list of positive ints),
+                ``classifier_list`` or ``classifier_ids``, ``schedule`` (V4 schedule dict),
+                ``include_docs``, ``exclude_path``, ``min_doc_size``, ``max_doc_size`` (MB),
+                ``enable_ocr`` and ``ocr_language``. Defaults match Command Center: daily at
+                21:00 in the client time zone, metadata/entity extraction, 0-50 MB, no OCR.
+
+        Returns:
+            The created Plan; use the existing ``get``, ``filter_plans`` and ``delete``
+            methods to read, list and delete Data Posture plans.
+
+        Raises:
+            SDKException: If input is invalid, the name exists, no entity/classifier is
+                selected, entity resolution fails, or the create request fails.
+
+        Example:
+            >>> plan = commcell.plans.add_data_posture_plan(
+            ...     'DataPosturePlan', entity_list=['Email', 'Phone'])
+            >>> plan.update_data_posture_plan(entity_ids=[23, 24, 71])
+        """
+        if not isinstance(plan_name, str):
+            raise SDKException('Plan', '101')
+        if not plan_name.strip():
+            raise SDKException('Plan', '102', 'Plan name cannot be empty')
+        if entity_list is not None:
+            kwargs['entity_list'] = entity_list
+        kwargs.setdefault('min_doc_size', PlanConstants.DEFAULT_MIN_DOC_SIZE)
+        kwargs.setdefault('max_doc_size', PlanConstants.DEFAULT_MAX_DOC_SIZE)
+        _validate_data_posture_options(kwargs)
+        if self.has_plan(plan_name):
+            raise SDKException('Plan', '102', f'Plan [{plan_name}] already exists')
+        detection = _get_data_posture_entity_detection(self._commcell_object, kwargs)
+        if not any(detection.values()):
+            raise SDKException('Plan', '102', 'Select at least one entity or classifier')
+        request_json = {
+            'name': plan_name,
+            'application': PlanConstants.DATA_POSTURE_APPLICATION,
+            'entityDetection': {
+                'entities': detection.get('entities', []),
+                'classifiers': detection.get('classifiers', []),
+            },
+            'contentIndexing': {
+                'searchType': PlanConstants.DATA_POSTURE_SEARCH_TYPE,
+                'extractTextFromImage': kwargs.get('enable_ocr', False),
+                'fileFilters': {
+                    'includeDocTypes': kwargs.get('include_docs', PlanConstants.DEFAULT_INCLUDE_DOC_TYPES),
+                    'excludePaths': kwargs.get('exclude_path', []),
+                    'minDocSize': kwargs['min_doc_size'],
+                    'maxDocSize': kwargs['max_doc_size'],
+                },
+            },
+            'schedule': copy.deepcopy(kwargs.get('schedule', PlanConstants.DEFAULT_DATA_POSTURE_SCHEDULE)),
+        }
+        if kwargs.get('enable_ocr', False):
+            request_json['contentIndexing']['contentLanguage'] = kwargs.get('ocr_language', 1)
+        flag, response = self._cvpysdk_object.make_request(
+            'POST', self._V4_DC_PLANS, request_json, headers=self._commcell_object._headers.copy()
+        )
+        if not flag:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+        response_value = response.json()
+        if not response_value:
+            raise SDKException('Response', '102')
+        error = response_value
+        if response_value.get('errors'):
+            error = response_value['errors'][0]
+        if error.get('errorCode', 0) != 0:
+            raise SDKException('Plan', '102', 'Failed to create new Plan\nError: "{0}"'.format(
+                error.get('errorMessage', '')
+            ))
+        if 'plan' not in response_value or not response_value['plan'].get('name'):
+            raise SDKException('Plan', '102', 'Failed to create new plan: missing plan name in response')
+        self.refresh()
+        return self.get(response_value['plan']['name'])
+
     def add_risk_analysis_dc_plan(self, plan_name: str, app_type: PlanConstants.RAPlanAppType = PlanConstants.RAPlanAppType.CLASSIFIED,
                                   content_analyzer: Optional[List[str]] = None, index_server: Optional[str] = None, **kwargs: Any) -> 'Plan':
         """Adds Risk Analysis data classification plan to the commcell
@@ -2503,7 +2659,6 @@ class Plans(object):
         request_json['name'] = plan_name
         request_json['application'] = app_type.value
         request_json['threatAnalysis'] = False
-
         if index_server is not None:
             # change to support SaaS and unification project
             index_server_client_id = self._commcell_object.index_servers.get(index_server).index_server_client_id
@@ -2563,7 +2718,6 @@ class Plans(object):
                 if 'errors' in response_value:
                     error_code = response_value.get('errors', [{}])[0].get('errorCode', 0)
                     error_message = response_value.get('errors', [{}])[0].get('errorMessage')
-
                 if error_code > 1:
                     o_str = 'Failed to create new Plan\nError: "{0}"'.format(
                         error_message
@@ -5778,6 +5932,98 @@ class Plan(object):
                 # currently we dont have any thing to update in DC plan for FSO app so throw exception
                 raise SDKException('Plan', '102', 'No attributes to Edit for DC Plan with TargetApps as : FSO')
         self._update_plan_props(request_json)
+
+    def get_data_posture_plan_properties(self) -> Dict:
+        """Get the current properties of a Data Posture 360 plan.
+
+        Returns:
+            dict: Properties returned by the V4 DC-plan endpoint.
+
+        Raises:
+            SDKException: If this is not a DataSecurity plan or the request fails.
+
+        Example:
+            >>> properties = plan.get_data_posture_plan_properties()
+        """
+        data_posture_plans = self._commcell_object.plans.filter_plans('DataSecurity')
+        if self.plan_id not in {str(plan_id) for plan_id in data_posture_plans.values()}:
+            raise SDKException('Plan', '102', 'Function is only supported for Data Posture 360 plans')
+        flag, response = self._cvpysdk_object.make_request('GET', self._V4_DC_PLAN)
+        if not flag:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+        properties = response.json()
+        if not properties:
+            raise SDKException('Response', '102')
+        if properties.get('errorCode', 0) != 0:
+            raise SDKException('Plan', '102', properties.get('errorMessage', 'Failed to read Data Posture plan'))
+        return properties
+
+    def update_data_posture_plan(self, **kwargs: Any) -> None:
+        """Update a Data Posture 360 plan.
+
+        Args:
+            **kwargs: Settings to change: ``entity_list`` or ``entity_ids``,
+                ``classifier_list`` or ``classifier_ids``, ``include_docs``, ``exclude_path``,
+                ``min_doc_size``, ``max_doc_size`` (MB), ``enable_ocr`` and ``ocr_language``.
+                Entity/classifier lists replace their current list. Unspecified settings
+                are preserved. Schedule changes use the existing ``schedule`` method.
+
+        Returns:
+            None.
+
+        Raises:
+            SDKException: If input is invalid, no settings are supplied, this is not a
+                DataSecurity plan, entity resolution fails, or the update request fails.
+
+        Example:
+            >>> plan = commcell.plans.get('DataPosturePlan')
+            >>> plan.update_data_posture_plan(entity_list=['Email', 'Phone'])
+            >>> plan.update_data_posture_plan(max_doc_size=100, enable_ocr=False)
+        """
+        if not kwargs:
+            raise SDKException('Plan', '102', 'Pass at least one setting to update')
+        _validate_data_posture_options(kwargs)
+        if 'schedule' in kwargs:
+            raise SDKException('Plan', '102', 'Use Plan.schedule to change the scan schedule')
+        details = self.get_data_posture_plan_properties()
+        file_filters = (details.get('contentIndexing') or {}).get('fileFilters') or {}
+        minimum = kwargs.get('min_doc_size', file_filters.get('minDocSize'))
+        maximum = kwargs.get('max_doc_size', file_filters.get('maxDocSize'))
+        if minimum is not None and maximum is not None and minimum > maximum:
+            raise SDKException('Plan', '102', 'Minimum document size is larger than the maximum')
+        if ('entity_list' in kwargs or 'entity_ids' in kwargs) and not (
+                'classifier_list' in kwargs or 'classifier_ids' in kwargs):
+            kwargs['classifier_ids'] = [
+                classifier['id'] for classifier in (details.get('entityDetection') or {}).get('classifiers') or []
+            ]
+        changes = _get_data_posture_entity_detection(self._commcell_object, kwargs)
+        current = details.get('entityDetection') or {}
+        if changes and not (
+                changes.get('entities', current.get('entities')) or
+                changes.get('classifiers', current.get('classifiers'))):
+            raise SDKException('Plan', '102', 'Select at least one entity or classifier')
+        request_json = {}
+        if changes:
+            request_json['entityDetection'] = changes
+        content_indexing = {}
+        if 'enable_ocr' in kwargs:
+            content_indexing['extractTextFromImage'] = kwargs['enable_ocr']
+            content_indexing['contentLanguage'] = kwargs.get('ocr_language', 1)
+        elif 'ocr_language' in kwargs:
+            content_indexing['contentLanguage'] = kwargs['ocr_language']
+        file_filters = {}
+        for option, field in (
+                ('include_docs', 'includeDocTypes'), ('exclude_path', 'excludePaths'),
+                ('min_doc_size', 'minDocSize'), ('max_doc_size', 'maxDocSize')):
+            if option in kwargs:
+                file_filters[field] = kwargs[option]
+        if file_filters:
+            content_indexing['fileFilters'] = file_filters
+        if content_indexing:
+            request_json['contentIndexing'] = content_indexing
+        flag, response = self._cvpysdk_object.make_request('PUT', self._V4_DC_PLAN, request_json)
+        self.__handle_response(flag, response, custom_error_message='Failed to edit Data Posture plan : '
+                                                                    f'[{self.plan_name}]')
 
     def edit_risk_analysis_dc_plan(self, **kwargs: Union[bool, list, int, str]) -> None:
         """Edit Risk Analysis Data Classification Plan options

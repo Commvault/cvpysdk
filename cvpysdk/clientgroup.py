@@ -24,6 +24,20 @@ ClientGroups: Class for representing all the client groups associated with a com
 
 ClientGroup:  Class for representing a single Client Group of the commcell
 
+Data Posture 360 groups use these same classes. Create a manual group with ``add``,
+then assign its DataSecurity plan through ``ClientGroup.update_properties``::
+
+    group = commcell.client_groups.add('DataSecurityGroup', ['server1'])
+    plan = commcell.plans.get('DataPosturePlan')
+    group.update_properties({
+        'configurationGroupType': 3,
+        'dcPlan': {'planId': int(plan.plan_id)}
+    })
+
+Use ``get_client_groups_cache(fq=[['configurationGroupType', 'eq', 3]])`` to list
+data security groups, ``add_clients`` / ``remove_clients`` to change membership,
+and ``commcell.client_groups.delete`` to delete them.
+
 ClientGroups:
 =============
 
@@ -474,6 +488,8 @@ class ClientGroups(object):
             'id': 'groups.Id',
             'association': 'groups.groupAssocType',
             'companyName': 'groups.clientGroup.entityInfo.companyName',
+            'configurationGroupType': 'groups.configurationGroupType',
+            'dcPlan': 'groups.dcPlan',
             'tags': 'tags'
         }
         default_columns = 'name'
@@ -570,6 +586,7 @@ class ClientGroups(object):
             hard: If True, performs a hard refresh on the client groups cache to ensure the latest data is retrieved.
             **kwargs: Optional keyword arguments to refine the query:
                 - fl (list): List of column names to include in the response (default: None).
+                    ``configurationGroupType`` and ``dcPlan`` expose Data Posture group settings.
                 - sort (list): Specifies sorting as ['columnName', '1'] for ascending or ['columnName', '-1'] for descending (default: None).
                 - limit (list): Specifies the start and limit for pagination, e.g., ['0', '100'] (default: ['0', '100']).
                 - search (str): String to search within the commcell entity cache (default: None).
@@ -630,6 +647,9 @@ class ClientGroups(object):
                     'id': group.get('Id'),
                     'association': group.get('groupAssocType'),
                 }
+                for field in ('configurationGroupType', 'dcPlan'):
+                    if field in group:
+                        client_group_config[field] = copy.deepcopy(group[field])
                 if 'clientGroup' in group:
                     if 'companyName' in group.get('clientGroup', {}).get('entityInfo', {}):
                         company_name = group.get('clientGroup', {}).get('entityInfo', {}).get('companyName')

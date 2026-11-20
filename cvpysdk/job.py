@@ -2859,10 +2859,13 @@ class Job(object):
 
         end_time_key = 'lastUpdateTime' if 'lastUpdateTime' in self._summary else 'jobEndTime'
 
-        if self._summary[end_time_key] != 0:
+        end_time_value = self._summary.get(end_time_key, 0)
+        if end_time_value:
             self._end_time = time.strftime(
-                '%Y-%m-%d %H:%M:%S', time.gmtime(self._summary[end_time_key])
+                '%Y-%m-%d %H:%M:%S', time.gmtime(end_time_value)
             )
+        else:
+            self._end_time = None
 
         return ('completed' in self._status.lower() or
                 'killed' in self._status.lower() or
