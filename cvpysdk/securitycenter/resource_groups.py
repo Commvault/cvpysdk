@@ -67,6 +67,9 @@ ResourceGroup:
 
     update_manual_associations(clients) -- updates the client associations for the resource group
 
+    configure_threat_indicator_alerts(enable, recipients, min_alert_severity)
+                                   -- enables/disables threat indicator alerts for the resource group
+
 ResourceGroup Attributes
 ------------------------
 
@@ -78,7 +81,8 @@ ResourceGroup Attributes
 
 """
 import copy
-from enum import Enum
+from enum import Enum, IntEnum
+from typing import List, Optional, Union
 
 from cvpysdk.clientgroup import ClientGroup, ClientGroups
 from cvpysdk.exception import SDKException
@@ -89,6 +93,13 @@ from cvpysdk.securitycenter.constants import FQ_PARAMETERS, UPDATE_TI_PLAN_JSON,
 class ResourceTypes(Enum):
     """Class to represent different FSO types(Server/ServerGroup/Project)"""
     THREAT_DETECTION = 0
+
+
+class ThreatAlertSeverity(IntEnum):
+    """Minimum alert severity levels for resource group threat indicator alerts."""
+    CRITICAL = 1
+    HIGH = 2
+    MODERATE = 3
 
 
 class ResourceGroups():
@@ -497,5 +508,88 @@ class ResourceGroup(ClientGroup):
                 return
             raise SDKException('Response', '102', 'Failed to update client association to resource group')
         raise SDKException('Response', '101', self._update_response_(response.text))
+
+    def configure_threat_indicator_alerts(
+            self,
+            enable: bool = True,
+            recipients = None,
+            min_alert_severity= None
+    ) -> None:
+        """Enables or disables threat indicator alerts for the resource group.
+
+        Args:
+            enable (bool): True to enable alerts, False to disable. Default: True.
+            recipients (str | list): Email address(es) to notify. A list is joined with ','.
+                Required when enabling.
+            min_alert_severity (ThreatAlertSeverity | int): Minimum alert severity
+                (CRITICAL=1, HIGH=2, MODERATE=3). Required when enabling.
+
+        Returns:
+            None
+
+        Raises:
+            SDKException:
+                if input types are invalid
+
+                if recipients / min_alert_severity are missing while enabling
+
+                if min_alert_severity is not one of the ThreatAlertSeverity values
+
+                if response is empty or not success
+
+        Example:
+            >>> from cvpysdk.securitycenter.resource_groups import ThreatAlertSeverity
+            >>> rg = resource_groups.get('resource_group_1')
+            >>> rg.configure_threat_indicator_alerts(
+            ...     enable=True, recipients='user@company.com',
+            ...     min_alert_severity=ThreatAlertSeverity.MODERATE)
+            >>> rg.configure_threat_indicator_alerts(enable=False)
+        """
+        if not isinstance(enable, bool):
+            raise SDKException('ResourceGroup', '101')
+
+        if enable and (not recipients or min_alert_severity is None):
+            raise SDKException(
+                'ResourceGroup', '102',
+                'recipients and min_alert_severity are required to enable threat indicator alerts'
+            )
+
+        threat_alert_indicator_config = {"isEnabled": enable}
+
+        if recipients:
+            if isinstance(recipients, list):
+                recipients = ','.join(recipients)
+            if not isinstance(recipients, str):
+                raise SDKException('ResourceGroup', '101')
+            threat_alert_indicator_config["recipients"] = recipients
+
+        if min_alert_severity is not None:
+            if isinstance(min_alert_severity, bool) or not isinstance(min_alert_severity, int):
+                raise SDKException('ResourceGroup', '101')
+            try:
+                severity = ThreatAlertSeverity(min_alert_severity)
+            except ValueError:
+                raise SDKException(
+                    'ResourceGroup', '102',
+                    'Invalid min_alert_severity "{0}". Supported values: {1}'.format(
+                        min_alert_severity,
+                        ', '.join('{0}={1}'.format(s.name, s.value) for s in ThreatAlertSeverity)
+                    )
+                )
+            threat_alert_indicator_config["minAlertSeverity"] = severity.value
+
+        request_json = {
+            "clientGroupOperationType": 2,
+            "clientGroupDetail": {
+                "threatIndicatorConfig": threat_alert_indicator_config
+            }
+        }
+
+        error_code, error_message = self._process_update_request(request_json)
+        if error_code != '0':
+            o_str = 'Failed to {0} threat indicator alerts'.format('enable' if enable else 'disable')
+            if error_message:
+                o_str += '\nError: "{0}"'.format(error_message)
+            raise SDKException('ResourceGroup', '102', o_str)
 
 

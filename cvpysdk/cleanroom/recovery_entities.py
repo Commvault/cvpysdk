@@ -83,6 +83,7 @@ class RecoveryStatus(Enum):
     MARK_AS_FAILED = 8
     CLEANUP_FAILED = 9
     RECOVERED_WITH_THREATS = 10
+    WAITING = 11
 
 class RecoveryReadiness(Enum):
     """

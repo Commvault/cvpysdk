@@ -283,6 +283,7 @@ class RecoveryStatus(Enum):
     CLEANED_UP = 7
     MARK_AS_FAILED = 8
     CLEANUP_FAILED = 9
+    WAITING = 11
 
 class RecoveryStatusNotReadyCategory(Enum):
     """

@@ -1757,6 +1757,96 @@ class Credentials(object):
 
         self.refresh()
 
+    def create_azure_credential_vault(
+            self,
+            vault_name: str,
+            vault_uri: str,
+            tenant_id: str,
+            application_id: str,
+            application_secret: str,
+            description: str = "",
+            authentication_type: int = 2,
+            environment: Optional[str] = None,
+            authentication_endpoint: str = "https://login.microsoftonline.com/",
+            access_nodes: Optional[List[Dict[str, Any]]] = None
+    ) -> int:
+        """Create an Azure Key Vault external credential vault on the Commcell.
+
+        Args:
+            vault_name: Name to assign to the credential vault.
+            vault_uri: URI of the Azure Key Vault, for example "https://myvault.vault.azure.net/".
+            tenant_id: Azure tenant ID.
+            application_id: Azure application (client) ID.
+            application_secret: Azure application secret in plain text; it is Base64 encoded before sending.
+            description: Optional description of the vault.
+            authentication_type: Vault authentication type, 2 for IAM AD APP (shared secret).
+            environment: Optional Azure environment name, for example "AzureCloud".
+            authentication_endpoint: Azure Active Directory authentication endpoint.
+            access_nodes: Optional list of access node dicts with type, clientId and clientName keys.
+
+        Returns:
+            ID of the created credential vault.
+
+        Raises:
+            SDKException: If argument types are incorrect, a credential or vault with the name already exists,
+                or the response from the Commcell is unsuccessful.
+
+        Example:
+            >>> credentials = Credentials(commcell_object)
+            >>> vault_id = credentials.create_azure_credential_vault(
+            ...     vault_name="AzureKeyVault",
+            ...     vault_uri="https://myvault.vault.azure.net/",
+            ...     tenant_id="your-tenant-id",
+            ...     application_id="your-app-id",
+            ...     application_secret="your-app-secret",
+            ...     description="Azure key vault for automation"
+            ... )
+
+        #ai-gen-doc
+        """
+        if not all(isinstance(value, str) for value in
+                   (vault_name, vault_uri, tenant_id, application_id, application_secret)):
+            raise SDKException("Credential", "101")
+
+        if self.has_credential_vault(vault_name) or self.has_credential(vault_name):
+            raise SDKException(
+                'Credential', '102', "Credential vault {0} already exists on this commcell.".format(vault_name)
+            )
+
+        create_vault = {
+            "keyVaultName": vault_uri.rstrip('/'),
+            "accountType": "AZURE_CREDENTIAL",
+            "description": description,
+            "authType": authentication_type,
+            "externalVault": True,
+            "tenantId": tenant_id,
+            "applicationId": application_id,
+            "applicationSecret": b64encode(application_secret.encode()).decode(),
+            "name": vault_name,
+            "externalCredentialInfo": {
+                "endpoints": {"activeDirectoryEndpoint": authentication_endpoint},
+                "accessNodes": access_nodes or []
+            }
+        }
+        if environment:
+            create_vault["environment"] = environment
+
+        request = self._services['ADD_CREDENTIALS']
+        flag, response = self._commcell_object._cvpysdk_object.make_request(
+            'POST', request, create_vault
+        )
+        if flag:
+            response_json = response.json() or {}
+            if 'id' not in response_json:
+                raise SDKException('Response', '102', response_json.get('errorMessage', ''))
+            vault_id = int(response_json['id'])
+        else:
+            response_string = self._commcell_object._update_response_(response.text)
+            raise SDKException('Response', '101', response_string)
+
+        self._vaults = self._get_credential_vaults()
+        return vault_id
+
 
 class Credential(object):
     """

@@ -731,6 +731,7 @@ SERVICES_DICT_TEMPLATE = {
     'RUN_ANOMALY_SCAN': '{0}/EDiscoveryClients/OnDemandAnalytics',
     'ANOMALY_CLIENTS_COUNT':'{0}/clients/count?type=fileserver,vm,laptop',
     'MONITORED_VM_COUNT':'{0}/Client/Anomaly/MonitoredVMCount',
+    'REPORT_BULK_ANOMALY': '{0}Client/Action/Report/Bulk/Anomaly',
     'GET_SWAGGER': '{0}swagger/V3/swagger.json',
 
     'COMMCELL_METADATA': '{0}Commcell/MetaData',

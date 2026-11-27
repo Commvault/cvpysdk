@@ -1377,7 +1377,7 @@ class Plans(object):
 
                 if flag:
                     response_json = response.json()
-                    if not response_json:
+                    if response_json is None or not isinstance(response_json, dict):
                         raise SDKException('Response', '102')
                     error_info = response_json
                     if isinstance(response_json.get('error'), list):
