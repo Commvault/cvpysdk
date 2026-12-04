@@ -249,6 +249,7 @@ SERVICES_DICT_TEMPLATE = {
     'EXECUTE_INTERACTIVE_WORKFLOW': '{0}workflowrequest',
     'GET_WORKFLOW': '{0}Workflow/%s',
     'GET_WORKFLOW_DEFINITION': '{0}Workflow/%s/definition',
+    'WORKFLOW_PROPS': '{0}workflow/%s/properties',
     'GET_INTERACTIONS': '{0}WorkflowInteractions',
     'GET_INTERACTION': '{0}Workflow/Interaction/%s',
     'EDIT_WORKFLOW_CONFIG': '{0}/cr/apps/configform/%s',
@@ -695,6 +696,7 @@ SERVICES_DICT_TEMPLATE = {
     'SYNC_SERVICE_COMMCELL': '{0}RouterCommcell/SyncUserSpace?commcellId=%s',
     'ACTIVE_MANAGEMENT_ENABLE': '{0}Multicommcell/Cloud/ActiveManagement/Enable?commUniId=%s',
     'ACTIVE_MANAGEMENT_DISABLE': '{0}Multicommcell/Cloud/ActiveManagement/Disable?commUniId=%s&forceDisableActiveManagement=%s',
+    'GCM_HEALTH': '{0}globalconfig/commcell/%s/health',
 
     'DASHBOARD_ENVIRONMENT_TILE': '{0}clients/count?type=fileserver,vm,laptop',
     'DASHBOARD_ENVIRONMENT_TILE_USERS': '{0}/v4/user/aggregate?func=count&fq=users.isExtendedUser%3Aeq%3Afalse',
@@ -787,6 +789,7 @@ SERVICES_DICT_TEMPLATE = {
     'RECOVERY_GROUP_THREATS_COUNT': '{0}RecoveryGroup/%s/KPI',
     'ALL_RECOVERY_RUNBOOKS': '{0}V4/RecoveryRunbook',
     'RECOVERY_RUNBOOK': '{0}V4/RecoveryRunbook/%s?getSteps=true',
+    'RECOVERY_RUNBOOK_RESOURCES': '{0}V4/RecoveryRunbook/%s/Resources',
 
     'ADCOMPAREID': '{0}/ActiveDirectory/Subclient/%s/Comparison',
 

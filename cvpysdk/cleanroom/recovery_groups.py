@@ -30,7 +30,9 @@ RecoveryRunbooks:   Class for representing all the V4 recovery runbooks on the C
 RecoveryRunbook:    Class for a single recovery runbook, and to perform operations/read details on it
 
 """
+import re
 from enum import Enum
+from html import unescape
 from json.decoder import JSONDecodeError
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
 
@@ -1485,6 +1487,8 @@ class RecoveryRunbook:
             self._runbook_id = RecoveryRunbooks(commcell_object).all_runbooks[runbook_name]
 
         self._RECOVERY_RUNBOOK_URL = commcell_object._services['RECOVERY_RUNBOOK'] % self._runbook_id
+        self._RECOVERY_RUNBOOK_RESOURCES_URL = (
+            commcell_object._services['RECOVERY_RUNBOOK_RESOURCES'] % self._runbook_id)
 
         self._runbook_info = {}
         self._runbook_steps_info = []
@@ -1628,6 +1632,34 @@ class RecoveryRunbook:
         """
         return self._runbook_steps_info
 
+    def get_recovery_steps(self) -> List[Dict[str, Any]]:
+        """Get all nested resource recovery steps from the runbook.
+
+        Returns:
+            List[Dict[str, Any]]: Resource-level recovery steps containing
+                ``resourceInfo`` and a displayed step name beginning with
+                ``Recover``.
+
+        Example:
+            >>> recovery_runbook.get_recovery_steps()
+            [{'stepName': 'Recover ...', 'resourceInfo': {...}}]
+        """
+        self.refresh()
+        return [
+            step for step in self._iter_steps(self._runbook_steps_info)
+            if step.get('resourceInfo')
+            and str(step.get('stepName', '')).startswith('Recover ')
+        ]
+
+    @classmethod
+    def _iter_steps(cls, steps: List[Dict[str, Any]]):
+        """Yield all nested runbook steps depth-first."""
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            yield step
+            yield from cls._iter_steps(step.get('runbookStepsInfo') or [])
+
     def iter_leaf_steps(self):
         """Refresh runbook steps and yield only executable (leaf) steps via iterative DFS.
 
@@ -1649,6 +1681,91 @@ class RecoveryRunbook:
                 pending_steps.extend(reversed(children))
             else:
                 yield step
+
+    def get_resources(self, priority: int = None) -> List[Dict[str, Any]]:
+        """Get the resources of the runbook using the V4/RecoveryRunbook/<id>/Resources API.
+
+        Args:
+            priority (int): only return resources of this execution priority (optional)
+
+        Returns:
+            List[Dict[str, Any]]: resources ordered by execution priority and order. Each resource
+                has keys such as ``name``, ``destinationName``, ``skipRecovery``, ``client`` and
+                ``executionOrder``.
+
+        Raises:
+            SDKException: If the response is empty or the request is not successful.
+        """
+        flag, response = self._cvpysdk_object.make_request('GET', self._RECOVERY_RUNBOOK_RESOURCES_URL)
+        if not flag:
+            raise SDKException('Response', '101', self._commcell_object._update_response_(response.text))
+        try:
+            json_resp = response.json()
+        except JSONDecodeError:
+            raise SDKException('Response', '102')
+        if not json_resp:
+            raise SDKException('Response', '102')
+
+        resources = json_resp.get('resources') or []
+        if isinstance(resources, dict):
+            resources = [resources]
+
+        def _order(resource):
+            execution_order = resource.get('executionOrder') or {}
+            return int(execution_order.get('priority', 0)), int(execution_order.get('order', 0))
+
+        resources = sorted(resources, key=_order)
+        if priority is not None:
+            resources = [r for r in resources if _order(r)[0] == int(priority)]
+        return resources
+
+    def get_resource_priorities(self) -> List[int]:
+        """Get the sorted distinct execution priorities of the runbook resources."""
+        return sorted({
+            int((r.get('executionOrder') or {}).get('priority', 0)) for r in self.get_resources()})
+
+    def get_resource_names(self, priority: int = None) -> List[str]:
+        """Get the names (source names) of the runbook resources, optionally of one priority."""
+        return [r.get('name') for r in self.get_resources(priority)]
+
+    def get_resource_destination_names(self, priority: int = None) -> List[str]:
+        """Get the restore destination names of the runbook resources, optionally of one priority."""
+        return [r.get('destinationName') for r in self.get_resources(priority)]
+
+    def get_resource_name_map(self, priority: int = None) -> Dict[str, str]:
+        """Get a mapping of resource name to its restore destination name."""
+        return {r.get('name'): r.get('destinationName') for r in self.get_resources(priority)}
+
+    def get_resource_step_names(self) -> Dict[str, Dict[str, str]]:
+        """Get cleaned UI step names for each resource from the runbook steps.
+
+        Returns:
+            Dict[str, Dict[str, str]]: destination name mapped to ``recover`` and ``restore``
+                step names. API markup and escaped entities are normalized to the text rendered
+                by the Steps tab.
+        """
+        step_names = {}
+        for step in self._iter_steps(self._runbook_steps_info):
+            destination_name = (step.get('resourceInfo') or {}).get('destinationName')
+            step_name = ' '.join(
+                re.sub(r'<[^>]*>', '', unescape(step.get('stepName') or '')).split())
+            if not destination_name or not step_name:
+                continue
+            if step_name.startswith('Recover '):
+                step_names.setdefault(destination_name, {})['recover'] = step_name
+            elif step_name.startswith('Restore Destination '):
+                step_names.setdefault(destination_name, {})['restore'] = step_name
+        return step_names
+
+    def get_resource_workload_names(self) -> Dict[str, str]:
+        """Get cleaned workload names from the resource restore step names."""
+        prefix = 'Restore Destination '
+        workloads = {}
+        for destination_name, names in self.get_resource_step_names().items():
+            restore_step = names.get('restore', '')
+            if restore_step.startswith(prefix) and restore_step.endswith(destination_name):
+                workloads[destination_name] = restore_step[len(prefix):-len(destination_name)].strip()
+        return workloads
 
     def get_monitor_summary(self) -> Dict[str, int]:
         """Calculate the Runbook monitor summary (leaf step counts per status bucket).

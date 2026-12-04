@@ -3736,6 +3736,40 @@ class Job(object):
         else:
             raise SDKException('Response', '101', self._update_response_(response.text))
 
+    def search_logs(self, search_terms: Union[str, List[str]], case_sensitive: bool = False) -> List[str]:
+        """Return job log lines matching one or more search terms.
+
+        Args:
+            search_terms: A search string or list of search strings.
+            case_sensitive: Perform case-sensitive matching when True.
+
+        Returns:
+            Matching log lines. The result is empty when no lines match.
+
+        Example:
+            >>> job = commcell.job_controller.get(12345)
+            >>> lines = job.search_logs("OCR boot validation succeeded")
+            >>> job.search_logs(["ERROR", "FAILED"])
+        """
+        if isinstance(search_terms, str):
+            terms = [search_terms]
+        else:
+            terms = [term for term in search_terms if isinstance(term, str)]
+
+        terms = [term for term in terms if term]
+        if not terms:
+            return []
+
+        log_lines = self.get_logs()
+        if case_sensitive:
+            return [line for line in log_lines if any(term in line for term in terms)]
+
+        normalized_terms = [term.casefold() for term in terms]
+        return [
+            line for line in log_lines
+            if any(term in str(line).casefold() for term in normalized_terms)
+        ]
+
     def get_events(self) -> List[Dict[str, Any]]:
         """Retrieve the CommServe events associated with this job.
 

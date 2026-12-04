@@ -381,6 +381,24 @@ class FileSystemSubclient(Subclient):
         if 'adhoc_backup' in options and options['adhoc_backup'] is not None:
             final_dict['adHocBackup'] = options['adhoc_backup']
 
+        if options.get('ibmi_post_backup') is not None:
+            ibmi_options = {
+                'STRSBS': ('RESUME', False),
+                'IPL': ('REBOOT', False),
+                'IPLRSTD': ('REBOOT', True)
+            }
+            post_backup = str(options['ibmi_post_backup']).upper()
+            if post_backup not in ibmi_options:
+                raise SDKException(
+                    'Subclient', '102',
+                    'ibmi_post_backup must be one of {0}'.format(list(ibmi_options)))
+            final_dict.pop('ibmi_post_backup', None)
+            reboot_option, restricted_state = ibmi_options[post_backup]
+            final_dict['ibmiBackupOptions'] = {
+                'rebootOption': reboot_option,
+                'restrictedState': restricted_state
+            }
+
         if 'inline_bkp_cpy' in options or 'skip_catalog' in options:
             final_dict['dataOpt'] = {
                 'createBackupCopyImmediately': options.get('inline_bkp_cpy', False),

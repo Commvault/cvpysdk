@@ -2564,7 +2564,8 @@ class Instances(object):
             grp_name,
             plan_name,
             access_nodes=None,
-            region=None
+            region=None,
+            extra_cloudapps_instance=None
         ):
         """Create an Azure Blob Discovery GRP (Group) instance.
 
@@ -2579,6 +2580,8 @@ class Instances(object):
                     - name (str): Region internal name (e.g. 'eastus2')
                     - displayName (str): Region display name (e.g. '(US) East US 2')
                     When provided, hosted infra is used instead of access nodes.
+            extra_cloudapps_instance: Optional dictionary merged into cloudAppsInstance.
+                    Elastic Compute settings are not supported with hosted infrastructure.
 
         Returns:
             int: The created GRP instance ID.
@@ -2590,6 +2593,18 @@ class Instances(object):
             raise SDKException('Instance', '101')
         if not isinstance(plan_name, str) or not plan_name.strip():
             raise SDKException('Plan', '101')
+        if extra_cloudapps_instance is not None and not isinstance(extra_cloudapps_instance, dict):
+            raise SDKException(
+                'Instance',
+                '101',
+                'extra_cloudapps_instance must be a dictionary'
+            )
+        if region and extra_cloudapps_instance and 'elasticCompute' in extra_cloudapps_instance:
+            raise SDKException(
+                'Instance',
+                '101',
+                'Elastic Compute is not supported with hosted infrastructure'
+            )
 
         grp_name = grp_name.strip()
 
@@ -2597,10 +2612,19 @@ class Instances(object):
             access_nodes = []
 
         member_servers = []
+        elastic_compute_requested = bool(
+            extra_cloudapps_instance and 'elasticCompute' in extra_cloudapps_instance
+        )
         for node in access_nodes:
             if isinstance(node, str) and node.strip():
                 node_name = node.strip()
                 if self._commcell_object.client_groups.has_clientgroup(node_name):
+                    if elastic_compute_requested:
+                        raise SDKException(
+                            'Instance',
+                            '101',
+                            'Elastic Compute does not support client groups as access nodes'
+                        )
                     member_servers.append({
                         'client': {
                             'clientGroupName': node_name,
@@ -2608,11 +2632,21 @@ class Instances(object):
                         }
                     })
                 else:
+                    client_info = {
+                        'clientName': node_name,
+                        '_type_': 3
+                    }
+                    if elastic_compute_requested:
+                        client_id = self._commcell_object.clients.get(node_name).client_id
+                        if not client_id:
+                            raise SDKException(
+                                'Instance',
+                                '101',
+                                f'Could not resolve a client ID for Elastic Compute access node "{node_name}"'
+                            )
+                        client_info['clientId'] = int(client_id)
                     member_servers.append({
-                        'client': {
-                            'clientName': node_name,
-                            '_type_': 3
-                        }
+                        'client': client_info
                     })
 
         plan_id = None
@@ -2689,6 +2723,10 @@ class Instances(object):
             },
             'useResourcePoolInfo': False
         }
+        if extra_cloudapps_instance:
+            request_json['instanceProperties']['cloudAppsInstance'].update(
+                extra_cloudapps_instance
+            )
 
         add_instance = self._commcell_object._services['ADD_INSTANCE']
         flag, response = self._commcell_object._cvpysdk_object.make_request(

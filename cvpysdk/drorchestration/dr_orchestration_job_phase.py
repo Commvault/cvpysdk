@@ -84,6 +84,7 @@ class DRJobPhases(Enum):
     GET_FILE_SHARE = 79
     CREATE_FILE_SHARE = 77
     RESTORE_FILES = 78
+    CREATE_SNAPSHOT_V2 = 100
 
 class DRJobPhaseToText(Enum):
     SCRIPT_EXECUTION = "Script Execution"
@@ -104,6 +105,7 @@ class DRJobPhaseToText(Enum):
     DISABLE_SYNC = "Disable Sync"
     ENABLE_SYNC = "Enable Sync"
     CREATE_SNAPSHOT = "Create Snapshot"
+    CREATE_SNAPSHOT_V2 = "Snap Backup"
     DELETE_SNAPSHOT = "Delete Snapshot"
     REVERT_SNAPSHOT = "Revert Snapshot"
     DISABLE_NETWORK_ADAPTER = "Disable Network Adapter"

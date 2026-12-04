@@ -302,12 +302,13 @@ class ServiceCommcells:
         )
         self.refresh()
 
-    def has_service_commcell(self, commcell_name: str) -> bool:
+    def has_service_commcell(self, commcell_name: str, adv_lookup: bool = False) -> bool:
         """
         Checks if the service commcell with the given name exists
 
         Args:
             commcell_name (str): commserv name of the service commcell
+            adv_lookup    (bool): if True, performs an advanced lookup allowing match from any partial property
 
         Returns:
             bool: True if service commcell exists, False otherwise
@@ -315,6 +316,8 @@ class ServiceCommcells:
         Usage:
             >>> has_commcell = service_commcells.has_service_commcell(commcell_name='commcell_name')
         """
+        if adv_lookup:
+            return self.lookup_name(commcell_name) is not None
         return commcell_name in self.all_service_commcells
 
     def delete(self, commcell_name: str, force: bool = False) -> None:
@@ -920,6 +923,19 @@ class ServiceCommcell:
         """
         self.update({'disableAggregation': not value, 'commCellId': self.commcell_id})
 
+    @property
+    def health(self) -> dict:
+        """
+        Returns the health status of the service commcell by making API call
+
+        Returns:
+            dict: The health status.
+
+        Usage:
+            >>> health_status = service_commcell.health
+        """
+        return self._commcell.wrap_request('GET', 'GCM_HEALTH', self.commcell_id)
+
 class Associations:
     """
     Class for managing associations of service commcells.
@@ -1332,6 +1348,10 @@ class Associations:
             assoc for assoc in assocs_set if assoc_match(assoc)
         ]
         if commcell:
+            commcell = [
+                self._commcell.service_commcells[c].client_name # convert commcell name to client name for matching
+                for c in commcell
+            ]
             entity_assocs = [
                 assoc for assoc in entity_assocs if assoc['entity']['entityName'] in commcell
             ]

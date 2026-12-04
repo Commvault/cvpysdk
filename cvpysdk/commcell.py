@@ -613,20 +613,6 @@ class Commcell(object):
 
         self._device_id = socket.getfqdn()
 
-        if idp_hostname := kwargs.get("master_hostname"):
-            self._master_commcell = Commcell(
-                idp_hostname, commcell_username, commcell_password, authtoken,
-                force_https, certificate_path, False, verify_ssl
-            )
-        else:
-            self._master_commcell = kwargs.get("master_commcell")
-
-        if self._master_commcell:
-            is_service_commcell = True
-            authtoken = self._master_commcell.get_saml_token()
-
-        self._is_service_commcell = is_service_commcell
-
         # Checks if the service is running or not
         for service in web_service:
             self._web_service = service
@@ -650,20 +636,41 @@ class Commcell(object):
         # Initialize all the services with this commcell service
         self._services = get_services(self._web_service)
 
-        validity_err = None
-        self._is_saml_login = False
-
         if isinstance(commcell_password, dict):
             authtoken = commcell_password['Authtoken']
 
-        if authtoken and not is_service_commcell:
-            if authtoken.startswith('QSDK ') or authtoken.startswith('SAML ') or authtoken.startswith('Bearer '):
-                self._headers['Authtoken'] = authtoken
+        self._is_service_commcell = is_service_commcell
+        self._master_saml_token = None
+        if not authtoken:
+            # Multicommcell support: attempt redirected login on idp commcell if applicable
+            self._master_commcell = kwargs.get("master_commcell")
+            if not self._master_commcell:
+                # check redirect API if this user should login to a different master commcell
+                if idp_hostname := kwargs.get("master_hostname", self.get_idp_commcell_redirect()):
+                    # print(f'redirecting to master for login: {idp_hostname}')
+                    self._master_commcell = Commcell(
+                        idp_hostname, commcell_username, commcell_password, authtoken,
+                        force_https, certificate_path, False, verify_ssl, user_agent=self._user_agent
+                    )
+            if self._master_commcell:
+                self._is_service_commcell = True
+                authtoken = self._master_commcell.get_saml_token()
+
+        validity_err = None
+        self._is_saml_login = False
+
+        if authtoken:
+            self._is_saml_login = authtoken.startswith('SAML ')
+            if self._is_service_commcell:
+                self._master_saml_token = authtoken
+                self._headers['Authtoken'] = self._cvpysdk_object._login()
             else:
-                self._headers['Authtoken'] = '{0}{1}'.format('QSDK ', authtoken)
+                if authtoken.startswith('QSDK ') or authtoken.startswith('SAML ') or authtoken.startswith('Bearer '):
+                    self._headers['Authtoken'] = authtoken
+                else:
+                    self._headers['Authtoken'] = '{0}{1}'.format('QSDK ', authtoken)
 
             try:
-                self._is_saml_login = True if authtoken.startswith('SAML ') else False
                 self._user = self._cvpysdk_object.who_am_i()
             except SDKException as error:
                 self._headers['Authtoken'] = None
@@ -678,17 +685,12 @@ class Commcell(object):
             # and store the token in the headers
             self._headers['Authtoken'] = self._cvpysdk_object._login()
 
-        if self.is_service_commcell and authtoken is not None and authtoken.startswith('SAML '):
-            self._master_saml_token = authtoken
-            self._headers['Authtoken'] = self._cvpysdk_object._login()
-            self._user = self._cvpysdk_object.who_am_i()
         if not self._headers['Authtoken']:
             if isinstance(validity_err, Exception):
                 raise validity_err
 
             raise SDKException('Commcell', '102')
 
-        self._master_saml_token = None
         self._commserv_name = None
         self._commserv_hostname = None
         self._commserv_timezone = None
@@ -703,6 +705,7 @@ class Commcell(object):
         self._user_mappings = None
         self._user_role = None
         self._user_org = None
+        self._user_obj = None
 
         self._id = None
         self._clients = None
@@ -804,9 +807,10 @@ class Commcell(object):
 
         #ai-gen-doc
         """
-        rep =  (f'Commcell class instance '
-                f'of Commcell: [{self.webconsole_hostname}] '
-                f'for User: [{self.commcell_username}]')
+        user_repr = f'User [{self.commcell_username}]'
+        if self.master_commcell:
+            user_repr = f'Multi-Commcell User [{self.commcell_username}] from IDP: <{self.master_commcell.webconsole_hostname}>'
+        rep = f'Commcell class instance of Commcell: [{self.webconsole_hostname}] for {user_repr}'
         if self.is_global_scope():
             rep += ' in Global Scope'
         if self.operating_company:
@@ -1675,6 +1679,26 @@ class Commcell(object):
             # need to directly use Organization class here, as /Organizations API may be restricted
             # but GET /Organization/{org_id} API response is always provided to all users
         return self._user_org
+
+    @property
+    def user_obj(self) -> 'User':
+        """Get the User object representing the currently logged-in user.
+
+        Returns:
+            User: An instance of the User class representing the current user.
+
+        Example:
+            >>> commcell = Commcell()
+            >>> user = commcell.user_obj
+            >>> print(f"Current user: {user.name}")
+
+        #ai-gen-doc
+        """
+        if self._user_obj is None:
+            with self.wrapped_request('POST', 'WHO_AM_I', error_check=False) as resp:
+                user_id = resp['user']['userId']
+            self._user_obj = User(self, self.commcell_username, user_id)
+        return self._user_obj
 
     @property
     def device_id(self) -> int:
@@ -3337,8 +3361,10 @@ class Commcell(object):
         api_url = self._services.get(service_key, service_key)
         if fill_params:
             api_url = api_url % fill_params
+        if not api_url.startswith('http'):
+            api_url = self._web_service + api_url.lstrip('/')
         flag, response = self._cvpysdk_object.make_request(method, api_url, **req_kwargs)
-        content_message = f'Received: {response.content}'
+        content_message = f'Code: {response.status_code} Received: {response.content}'
 
         if (not flag) and (not ignore_flag):
             try:
@@ -3540,6 +3566,7 @@ class Commcell(object):
         self._user_mappings = None
         self._user_role = None
         self._user_org = None
+        self._user_obj = None
         self._azure_discovery = None
         self._aws_discovery = None
         self._gcp_discovery = None
@@ -5298,46 +5325,47 @@ class Commcell(object):
         )
         self._registered_commcells = None
 
-    def get_redirect_list(self, login: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Retrieve the list of service Commcell redirects available for a user.
+    def get_redirects(self, login: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Retrieve the redirect details available for a user.
 
-        This method returns a list of service Commcell redirects based on the provided login name or email.
-        If no login is specified, it retrieves redirects for the current user.
+        This method returns the redirect information for the specified user login.
+        If no login is provided, it defaults to the current user's credentials.
 
         Args:
             login: Optional login name or email address of the user. If not provided, uses the current user's credentials.
 
         Returns:
-            A list of dictionaries, each representing a service Commcell redirect available to the user.
+            A dictionary containing the redirect details for the specified user.
 
         Raises:
             RuntimeError: If the response is empty or no response is received from the server.
 
         Example:
             >>> commcell = Commcell()
-            >>> redirects = commcell.get_redirect_list('user@example.com')
+            >>> redirects = commcell.get_redirects('user@example.com')
             >>> print(f"Available redirects: {redirects}")
-            >>> # Each item in 'redirects' is a dictionary with redirect details
+            >>> # The returned dictionary contains redirect details for the specified user
 
         #ai-gen-doc
         """
-        login = login or self.commcell_username
-        login = login.lower()
-        flag, response = self._cvpysdk_object.make_request('GET', self._services['REDIRECT_LIST'] % login)
-        if flag:
-            if response.json() and 'AvailableRedirects' in response.json():
-                service_commcell_list = []
-                for ser_comm in response.json()['AvailableRedirects']:
-                    service_commcell_list.append(
-                        urlparse(ser_comm['redirectUrl']).netloc
-                    )
-                return service_commcell_list
-            else:
-                raise SDKException('Response', '102')
+        return self.wrap_request('GET', 'REDIRECT_LIST', login or self.commcell_username)
 
-        else:
-            response_string = self._update_response_(response.text)
-            raise SDKException('Response', '101', response_string)
+    def get_idp_commcell_redirect(self) -> str:
+        """
+        Retrieve the redirect hostname of the idp commcell hostname if any,
+        where current user should login at.
+
+        Returns:
+            The redirect hostname of the idp commcell if any, otherwise None.
+        """
+        available_redirects = self.get_redirects().get('AvailableRedirects', [])
+        if len(available_redirects) == 1:
+            redirect = available_redirects[0]
+            if redirect.get('appType') == 3 and not redirect.get('isLocalCommcell'):
+                if url := redirect.get('redirectUrl'):
+                    return urlparse(url).hostname
+        return None
 
     @property
     def is_service_commcell(self) -> bool:
@@ -5895,6 +5923,13 @@ class Commcell(object):
 
         #ai-gen-doc
         """
+        try:
+            if self.user_org.organization_name.lower() == company_name.lower():
+                # already belong / operating on the same company, no need to switch
+                return
+        except Exception:
+            pass
+
         if company_id := self.operator_companies.get(company_name.lower()):
             self._headers['operatorCompanyId'] = str(company_id)
             self._user_org = Organization(self, organization_id=company_id)

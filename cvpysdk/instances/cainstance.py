@@ -304,11 +304,11 @@ class CloudAppsInstance(Instance):
             86: AzureRedisInstance,  # Azure Redis Instance
             90: KlaviyoInstance,  # Klaviyo Instance
             94: AwsS3VectorsInstance,  # AWS S3 Vectors Instance
+            103: TrelloInstance,  # Trello Instance
             105: MailchimpInstance,  # Mailchimp Instance
             98: HubSpotInstance,   # HubSpot Instance
             104: MiroInstance,  # Miro Instance
             49: ServiceNowInstance,  # ServiceNow Instance (numeric cloud app type)
-            134: TrelloInstance,  # Trello Instance 
             89: GCPFirestoreInstance,  # GCPFirestore Instance
             107: SapIqInstance  # SAP IQ Instance
         }

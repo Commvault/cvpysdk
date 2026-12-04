@@ -1192,54 +1192,42 @@ class WorkFlow(object):
         else:
             return self._read_inputs(input_dict)
 
-    def _set_workflow_properties(self, attrname: str, attrval: str, disabled: str = '0') -> None:
+    def _set_workflow_properties(self, props: dict) -> None:
         """Set properties for the workflow.
 
         This method updates a specified property of the workflow, such as flags or description.
         The 'disabled' parameter can be set to '1' to disable the workflow.
 
         Args:
-            attrname: The name of the workflow attribute to set (e.g., "flags", "description").
-            attrval: The value to assign to the specified attribute (e.g., "0", "1", "2", "19", or a description string).
-            disabled: Set to '1' to disable the workflow, or '0' (default) to keep it enabled.
+            props: A dictionary containing the property name and value to set. Example:
+                {
+                    'description': 'This is a workflow description',
+                    'restricted': 0,
+                    'disabled': 1,
+                    'autoDeploy': 0
+                }
 
         Raises:
             SDKException: If the HTTP status code is not successful or if setting workflow properties fails.
 
         Example:
             >>> workflow = WorkFlow()
-            >>> workflow._set_workflow_properties('description', 'This is a workflow description')
-            >>> workflow._set_workflow_properties('flags', '1', disabled='1')
+            >>> workflow._set_workflow_properties({
+            ...     'description': 'This is a workflow description',
+            ...     'restricted': 0,
+            ...     'disabled': 1,
+            ...     'autoDeploy': 0
+            ... })
             >>> # The workflow's description is updated, and it is disabled
 
         #ai-gen-doc
         """
-        request_xml = {
-            "Workflow_SetWorkflowProperties":
-            {
-                attrname: attrval,
-                "disabled": disabled,
-                "workflow": {
-                    "workflowName": self._workflow_name,
-                    "workflowId": self._workflow_id
-                }
-            }
-        }
-
-        flag, response = self._cvpysdk_object.make_request(
-            'POST', self._services['EXECUTE_QCOMMAND'], request_xml
+        self._commcell_object.wrap_request(
+            'PUT', 'WORKFLOW_PROPS', self._workflow_id,
+            req_kwargs={'payload': props},
+            sdk_exception=('Workflow', '105')
         )
-
-        if flag:
-            if response.json() and 'errorCode' in response.json():
-                if response.json()['errorCode'] != 0:
-                    raise SDKException('Workflow', '105')
-                else:
-                    self.refresh()
-            else:
-                raise SDKException('Response', '102')
-        else:
-            raise SDKException('Response', '101', self._update_response_(response.text))
+        self.refresh()
 
     def _get_workflow_properties(self) -> dict:
         """Retrieve the properties of the workflow.
@@ -1408,7 +1396,7 @@ class WorkFlow(object):
 
         #ai-gen-doc
         """
-        self._set_workflow_properties('flags', '0', disabled='0')
+        self._set_workflow_properties({'disabled': 0})
 
     def disable(self) -> None:
         """Disable the workflow associated with this WorkFlow instance.
@@ -1427,7 +1415,7 @@ class WorkFlow(object):
 
         #ai-gen-doc
         """
-        self._set_workflow_properties('flags', '1', disabled='1')
+        self._set_workflow_properties({'disabled': 1})
 
     def deploy_workflow(self, workflow_engine: Optional[str] = None, workflow_xml: Optional[str] = None) -> None:
         """Deploy a workflow on the Commcell.
@@ -1959,7 +1947,7 @@ class WorkFlow(object):
         #ai-gen-doc
         """
         if isinstance(value, str):
-            self._set_workflow_properties("description", value)
+            self._set_workflow_properties({"description": value})
         else:
             raise SDKException(
                 'Workflow', '102', 'Failed to set workflow description'

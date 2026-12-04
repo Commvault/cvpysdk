@@ -48,6 +48,8 @@ ScaleTargets:
 
     get_properties()                    --  Returns the properties for the given scale target name
 
+    all_scale_targets                   --  Returns details of all scale targets associated with commcell
+
     _get_all_scale_targets()            --  Returns dict consisting all scale targets associated with commcell
 
     _get_scale_target_details_from_response()  --  parses scale target details from API response
@@ -213,6 +215,15 @@ class ScaleTargets(object):
         """
         return self._scale_targets[scale_target_name.lower()]
 
+    @property
+    def all_scale_targets(self) -> dict:
+        """Return the properties of all Scale Targets associated with this Commcell.
+
+        Returns:
+            dict: Scale Target details keyed by lower-case Scale Target name.
+        """
+        return self._scale_targets.copy()
+
     def _get_all_scale_targets(self) -> dict:
         """Retrieve the list of all scale targets associated with this Commcell.
 
@@ -250,8 +261,11 @@ class ScaleTargets(object):
             'GET', self._api_get_scale_targets
         )
         if flag:
-            if response.json() and 'basicDetails' in response.json():
-                return self._get_scale_target_details_from_response(response.json())
+            data = response.json()
+            if data == {}:
+                return {}
+            if isinstance(data, dict) and isinstance(data.get('basicDetails'), list):
+                return self._get_scale_target_details_from_response(data)
             raise SDKException('ScaleTarget', '103')
         self._response_not_success(response)
 
