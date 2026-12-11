@@ -260,12 +260,13 @@ class CloudAppsInstance(Instance):
         from .cloudapps.mailchimp_instance import MailchimpInstance
         from .cloudapps.aws_s3_vectors_instance import AwsS3VectorsInstance
         from .cloudapps.trello_instance import TrelloInstance
+        from .cloudapps.shopify_instance import ShopifyInstance
         from .cloudapps.miro_instance import MiroInstance
         from .cloudapps.servicenow_instance import ServiceNowInstance
         from .cloudapps.gcp_firestore_instance import GCPFirestoreInstance
         from .cloudapps.sap_iq_instance import SapIqInstance
+        from .cloudapps.mondaydotcom_instance import MondayDotComInstance
 
-        
         instance_type = {
             1: GoogleInstance,
             2: GoogleInstance,
@@ -309,8 +310,11 @@ class CloudAppsInstance(Instance):
             98: HubSpotInstance,   # HubSpot Instance
             104: MiroInstance,  # Miro Instance
             49: ServiceNowInstance,  # ServiceNow Instance (numeric cloud app type)
+            134: TrelloInstance,  # Trello Instance
+            101: ShopifyInstance,  # Shopify Instance
             89: GCPFirestoreInstance,  # GCPFirestore Instance
-            107: SapIqInstance  # SAP IQ Instance
+            107: SapIqInstance,  # SAP IQ Instance
+            87: MondayDotComInstance  # MondayDotCom Instance
         }
 
         commcell_object = agent_object._commcell_object

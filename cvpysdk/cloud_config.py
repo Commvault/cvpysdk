@@ -30,9 +30,14 @@ Classes:
             get_subclient_details()         -- Retrieve details for a Cloud Config subclient.
             create_subclient()              -- Create a new Cloud Config subclient (configuration group).
             restore_subclient()             -- Trigger a restore job for a Cloud Config subclient.
+            create_azure_protection_group() -- Create an Azure protection group (Nova).
+            get_azure_protection_groups()   -- List Azure protection groups matching a name.
+            delete_protection_group()       -- Delete a protection group by ID.
+            get_subclients_by_name()        -- List Cloud Config subclients matching a name.
 """
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from .exception import SDKException
 from .job import Job
@@ -440,6 +445,119 @@ class CloudConfig:
                     error_message = resp.get('errorMessage', 'Unknown error')
                     raise SDKException('Response', '101', error_message)
                 return True
+            raise SDKException('Response', '102')
+
+        response_string = self._commcell._update_response_(response.text)
+        raise SDKException('Response', '101', response_string)
+
+    def create_azure_protection_group(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Create an Azure protection group via POST /V4/protectiongroup/azure.
+
+        Args:
+            payload (dict): Protection group payload with ``name``, ``cloudConnection``,
+                ``content``, ``workloads``, ``plan``, ``allCloudAccounts`` and ``cloudAccounts``.
+
+        Returns:
+            dict: Response containing the ``id`` and ``name`` of the created protection group.
+
+        Raises:
+            SDKException: If the API call fails or the response is unexpected.
+
+        Example:
+            >>> pg = cloud_config.create_azure_protection_group(payload)
+            >>> print(pg['id'], pg['name'])
+        """
+        url = self._services['CREATE_AZURE_PROTECTION_GROUP']
+        flag, response = self._cvpysdk_object.make_request('POST', url=url, payload=payload)
+
+        if flag:
+            if response.json():
+                resp = response.json()
+                error_code = resp.get('errorCode', 0)
+                if error_code != 0:
+                    raise SDKException('Response', '101', resp.get('errorMessage', 'Unknown error'))
+                if resp.get('id') is None:
+                    raise SDKException('Response', '102', 'id not found in protection group creation response')
+                return resp
+            raise SDKException('Response', '102')
+
+        response_string = self._commcell._update_response_(response.text)
+        raise SDKException('Response', '101', response_string)
+
+    def get_azure_protection_groups(self, name: str) -> List[Dict[str, Any]]:
+        """List Azure protection groups with the given name via GET /V4/protectiongroup/azure.
+
+        Args:
+            name (str): Exact protection group name to filter on.
+
+        Returns:
+            list: Protection group dicts (each has ``id`` and ``name``). Empty when none match.
+
+        Raises:
+            SDKException: If the API call fails or the response is unexpected.
+
+        Example:
+            >>> pgs = cloud_config.get_azure_protection_groups("automation-pg")
+        """
+        url = self._services['GET_AZURE_PROTECTION_GROUPS'] % quote(name, safe='')
+        flag, response = self._cvpysdk_object.make_request('GET', url=url)
+
+        if flag:
+            if response.json():
+                return response.json().get('protectionGroups', [])
+            raise SDKException('Response', '102')
+
+        response_string = self._commcell._update_response_(response.text)
+        raise SDKException('Response', '101', response_string)
+
+    def delete_protection_group(self, protection_group_id: int) -> bool:
+        """Delete a protection group via DELETE /V4/ProtectionGroup/{pgId}.
+
+        Args:
+            protection_group_id (int): ID of the protection group to delete.
+
+        Returns:
+            bool: True if the delete request was accepted.
+
+        Raises:
+            SDKException: If the API call fails or the response reports an error.
+
+        Example:
+            >>> cloud_config.delete_protection_group(12)
+        """
+        url = self._services['DELETE_PROTECTION_GROUP'] % protection_group_id
+        flag, response = self._cvpysdk_object.make_request('DELETE', url=url)
+
+        if flag:
+            if response.text and response.json().get('errorCode', 0) != 0:
+                raise SDKException('Response', '101', response.json().get('errorMessage', 'Unknown error'))
+            return True
+
+        response_string = self._commcell._update_response_(response.text)
+        raise SDKException('Response', '101', response_string)
+
+    def get_subclients_by_name(self, name: str) -> List[Dict[str, Any]]:
+        """List Cloud Config subclients with the given name via GET /v4/Cloud/CloudConfig/Subclients.
+
+        Args:
+            name (str): Exact subclient name to filter on.
+
+        Returns:
+            list: Subclient dicts (each has ``id``, ``name``, ``hypervisor``, ``instance``, ``plan``, ...).
+                Empty when no subclient matches.
+
+        Raises:
+            SDKException: If the API call fails or the response is unexpected.
+
+        Example:
+            >>> subclients = cloud_config.get_subclients_by_name("discovery-test-pg1-0812")
+        """
+        url = self._services['GET_CLOUD_CONFIG_SUBCLIENTS'] % quote(name, safe='')
+        flag, response = self._cvpysdk_object.make_request('GET', url=url)
+
+        if flag:
+            if response.json():
+                return response.json().get('subclients', [])
             raise SDKException('Response', '102')
 
         response_string = self._commcell._update_response_(response.text)

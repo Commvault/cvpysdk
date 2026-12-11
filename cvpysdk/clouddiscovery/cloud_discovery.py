@@ -24,8 +24,13 @@ Classes:
         Base class for cloud discovery operations.
 
         Methods:
-            __init__()          - Initialize the CloudDiscovery instance.
-            estimate_cost()     - Estimate the cost of discovered resources and protection plans.
+            __init__()                              - Initialize the CloudDiscovery instance.
+            start_discovery()                       - Start the discovery process.
+            get_discovery_job()                     - Get the discovery job ID.
+            refresh_recommendations()               - Refresh SmartProtect recommendations for a solution type.
+            refresh_resource_classification()       - Refresh the cloud resource classification.
+            refresh_backup_policy_recommendation()  - Refresh the backup policy recommendations.
+            estimate_cost()                         - Estimate the cost of discovered resources and protection plans.
 
         Properties:
             asset_provider      - Get the asset provider for this cloud discovery instance.
@@ -66,8 +71,8 @@ Classes:
 """
 
 from abc import ABC, abstractmethod
-from typing import Dict, Any, Optional, TYPE_CHECKING
-from .constants import AssetProvider
+from typing import Dict, Any, Optional, Union, TYPE_CHECKING
+from .constants import AssetProvider, RecommendationSolutionType, RECOMMENDATION_VENDOR_TYPE_MAP
 from .connections import Connections, Connection, AWSConnections, AzureConnections, GCPConnections
 from .resources import DiscoveredResources
 from ..exception import SDKException
@@ -190,6 +195,90 @@ class CloudDiscovery(ABC):
             raise SDKException('Response', '102')
         else:
             raise SDKException('Response', '101', self._update_response_(response.text))
+
+    def refresh_recommendations(self, solution_type: Union[RecommendationSolutionType, str]) -> str:
+        """Run a SmartProtect recommendations refresh for this cloud provider.
+
+        Sends ``PUT Asset/SmartProtect/Recommendations/Refresh`` with the provider's
+        ``vendorType`` and the given ``solutionType``, as the Cloud Discovery page does.
+        The call is synchronous on the server and can take several minutes
+        (100-245 seconds were observed for Azure).
+
+        Args:
+            solution_type: The recommendation to refresh, a ``RecommendationSolutionType``
+                member or its string value (e.g. ``"CLOUD_RESOURCE_CLASSIFICATION"``).
+
+        Returns:
+            str: The server message (may be empty), e.g.
+            ``"Classification process Completed successfully"``.
+
+        Raises:
+            SDKException:
+                - if ``solution_type`` is not a valid solution type
+                - if the provider has no recommendations vendor type
+                - if the server returns a non-zero ``errorCode``
+                - if the response is empty or not success
+
+        Example:
+            >>> azure = commcell.azure_discovery
+            >>> azure.refresh_recommendations(RecommendationSolutionType.BACKUP_POLICY_RECOMMENDATION)
+            ''
+        """
+        try:
+            solution_type = RecommendationSolutionType(solution_type)
+        except ValueError:
+            raise SDKException('Discovery', '107', f'Unsupported solution type: {solution_type}') from None
+
+        vendor_type = RECOMMENDATION_VENDOR_TYPE_MAP.get(int(self.asset_provider))
+        if vendor_type is None:
+            raise SDKException('Discovery', '104')
+
+        payload = {"vendorType": vendor_type, "solutionType": solution_type.value}
+        flag, response = self._cvpysdk_object.make_request(
+            'PUT', self._services['REFRESH_RECOMMENDATIONS'], payload
+        )
+        if not flag:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+        if not response.json():
+            raise SDKException('Response', '102')
+
+        error_code = response.json().get('errorCode', 0)
+        error_message = response.json().get('errorMessage') or ''
+        if error_code != 0:
+            raise SDKException(
+                'Discovery', '106', f'{solution_type.value}: errorCode {error_code}, {error_message}'
+            )
+        return error_message
+
+    def refresh_resource_classification(self) -> str:
+        """Refresh the cloud resource classification (``CLOUD_RESOURCE_CLASSIFICATION``).
+
+        Returns:
+            str: The server message, e.g. ``"Classification process Completed successfully"``.
+
+        Raises:
+            SDKException: if the refresh fails (see ``refresh_recommendations``).
+
+        Example:
+            >>> commcell.azure_discovery.refresh_resource_classification()
+            'Classification process Completed successfully'
+        """
+        return self.refresh_recommendations(RecommendationSolutionType.CLOUD_RESOURCE_CLASSIFICATION)
+
+    def refresh_backup_policy_recommendation(self) -> str:
+        """Refresh the backup policy recommendations (``BACKUP_POLICY_RECOMMENDATION``).
+
+        Returns:
+            str: The server message (empty on success in the recorded HAR).
+
+        Raises:
+            SDKException: if the refresh fails (see ``refresh_recommendations``).
+
+        Example:
+            >>> commcell.azure_discovery.refresh_backup_policy_recommendation()
+            ''
+        """
+        return self.refresh_recommendations(RecommendationSolutionType.BACKUP_POLICY_RECOMMENDATION)
 
     @abstractmethod
     def estimate_cost(self) -> Dict[str, Any]:

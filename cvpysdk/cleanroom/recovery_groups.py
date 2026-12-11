@@ -1362,6 +1362,37 @@ class RecoveryRunbooks:
         raise SDKException('RecoveryRunbook', '102',
                            'No recovery runbook exists with name: {0}'.format(runbook_name))
 
+    def get_runbooks_with_limit(self, limit: int) -> List[Dict[str, Any]]:
+        """Fetch recovery runbooks from the Commcell, restricted to the given limit.
+
+        Calls ``/V4/RecoveryRunbook?limit=<limit>``.
+
+        Args:
+            limit: Maximum number of runbooks the API should return.
+
+        Returns:
+            List of runbook dictionaries present in the response.
+
+        Raises:
+            SDKException: If limit is not an integer, the response is not valid or the request fails.
+
+        Example:
+            >>> runbooks = RecoveryRunbooks(commcell_object).get_runbooks_with_limit(10)
+            >>> print(len(runbooks))
+        """
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            raise SDKException('RecoveryRunbook', '101')
+
+        url = self._commcell_object._services['ALL_RECOVERY_RUNBOOKS_WITH_LIMIT'] % limit
+        flag, response = self._cvpysdk_object.make_request('GET', url)
+
+        if flag:
+            try:
+                return response.json().get('runbooks', [])
+            except (JSONDecodeError, KeyError):
+                raise SDKException('Response', '102')
+        raise SDKException('Response', '101', self._commcell_object._update_response_(response.text))
+
     def refresh(self) -> None:
         """Reload the recovery runbook information from the Commcell.
 

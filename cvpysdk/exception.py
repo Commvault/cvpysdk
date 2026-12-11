@@ -720,12 +720,18 @@ EXCEPTION_DICT = {
         '103': 'Time Value should be greater than current time',
         '104': 'Time Value entered is not of correct format'
     },
+    'ResourceGroups': {
+        '101': 'Data type of the input(s) is not valid',
+        '102': 'No resource group exists with the specified name'
+    },
     'Discovery': {
         '101': 'The response does not contain the discovery Job.Please verify the connection',
         '102': 'The response does not contain the discovery criteria.Please verify the connection',
         '103': 'Failed to get resources',
         '104': 'Unsupported cloud type',
-        '105': 'The response does not contain the discovery schedule task ID. Please verify the datasource ID'
+        '105': 'The response does not contain the discovery schedule task ID. Please verify the datasource ID',
+        '106': 'Failed to refresh recommendations',
+        '107': 'Data type of the input(s) is not valid'
     },
     'Connections': {
         '101': '',

@@ -394,7 +394,8 @@ class ArrayManagement(object):
                   config_data: list,
                   control_host: str = None,
                   array_access_node: list = None,
-                  is_ocum: bool = False) -> str:
+                  is_ocum: bool = False,
+                  description: str = "") -> str:
         """Add a new array entry to the array management system.
 
         This method registers a new storage array with the specified configuration and credentials.
@@ -411,6 +412,7 @@ class ArrayManagement(object):
             control_host: (Optional) The control host of the array.
             array_access_node: (Optional) List of MediaAgent names that serve as array access nodes.
             is_ocum: (Optional) For NetApp arrays, set to True to use OCUM instead of the primary file server.
+            description: (Optional) Description of the array entry.
 
         Returns:
             str: An error message if the operation fails, or an empty string if successful.
@@ -509,7 +511,7 @@ class ArrayManagement(object):
                 "offlineReason": "",
                 "arrayType": 0,
                 "flags": 0,
-                "description": "",
+                "description": description,
                 "ctrlHostName": control_host,
                 "offlineCode": 0,
                 "isEnabled": True,

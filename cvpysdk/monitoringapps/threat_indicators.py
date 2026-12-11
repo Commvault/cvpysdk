@@ -57,6 +57,8 @@ TAServer:
 
     _get_anomaly_records()              --  returns list containing files anomaly record details of this client
 
+    get_partner_signals()               --  returns partner detections for this client
+
     _response_not_success()             --  parses through the exception response, and raises SDKException
 
     refresh()                           --  refreshes the server anomalies
@@ -618,6 +620,63 @@ class TAServer:
                     return []
             raise SDKException('ThreatIndicators', '104')
         self._response_not_success(response)
+
+    def get_partner_signals(self) -> list[dict]:
+        """Get third-party partner detections for this client.
+
+        Returns:
+            list[dict]: Partner detections, including their vendor names and anomaly details.
+
+        Raises:
+            SDKException: If the request fails or returns an empty response.
+
+        Example:
+            >>> server = commcell.threat_indicators.get('client_name')
+            >>> signals = server.get_partner_signals()
+        """
+        api = self._services['GET_CLIENT_PARTNER_SIGNALS'] % self._server_id
+        flag, response = self._cvpysdk_object.make_request('GET', api)
+        if not flag:
+            self._response_not_success(response)
+
+        result = response.json()
+        if not isinstance(result, dict) or not result:
+            raise SDKException('Response', '102')
+
+        client_info = result.get('clientInfo')
+        if not isinstance(client_info, list):
+            raise SDKException('Response', '102')
+        if not client_info:
+            return []
+
+        if not isinstance(client_info[0], dict):
+            raise SDKException('Response', '102')
+        anomaly_records = client_info[0].get('anomalyRecordList', [])
+        if not isinstance(anomaly_records, list):
+            raise SDKException('Response', '102')
+
+        signals = []
+        for record in anomaly_records:
+            if not isinstance(record, dict):
+                raise SDKException('Response', '102')
+            anomaly_record = record.get('anomalyRecord', {})
+            if not isinstance(anomaly_record, dict):
+                raise SDKException('Response', '102')
+            anomalies = anomaly_record.get('anomalyRecords', [])
+            if not isinstance(anomalies, list):
+                raise SDKException('Response', '102')
+            for anomaly in anomalies:
+                if not isinstance(anomaly, dict):
+                    raise SDKException('Response', '102')
+                external_entity = anomaly.get('anomalyInfoFromExternalEntity', {})
+                if not isinstance(external_entity, dict):
+                    raise SDKException('Response', '102')
+                detections = external_entity.get('anomalyDetections', [])
+                if not isinstance(detections, list) or not all(
+                        isinstance(detection, dict) for detection in detections):
+                    raise SDKException('Response', '102')
+                signals.extend(detections)
+        return signals
 
     def refresh(self) -> None:
         """Reload the anomaly details associated with this TAServer instance.

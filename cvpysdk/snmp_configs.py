@@ -71,7 +71,8 @@ class SNMPConfigurations:
             "HMAC128_SHA224": 3,
             "HMAC192_SHA256": 4,
             "HMAC256_SHA384": 5,
-            "HMAC384_SHA512": 6
+            "HMAC384_SHA512": 6,
+            "SNMP_V2": 7
         }
         self.privacy_algo_ids = {
             "None": 0,
@@ -167,7 +168,8 @@ class SNMPConfigurations:
             username: Username for the SNMP configuration.
             password: Password for the SNMP configuration. Defaults to an empty string.
             **kwargs: Optional SNMP configuration parameters, such as:
-                - authentication_algorithm: Authentication algorithm (default: 'HMAC_MD5')
+                - authentication_algorithm: Authentication algorithm (default: 'HMAC_MD5');
+                  use 'SNMP_V2' for SNMPv2 with the community string in password.
                 - privacy_algorithm: Privacy algorithm (default: None)
                 - privacy_password: Privacy password (default: None)
 
@@ -230,7 +232,8 @@ class SNMPConfigurations:
             username: Username for the SNMP configuration.
             password: Password for the SNMP configuration.
             **kwargs: Optional keyword arguments for advanced SNMP settings:
-                - authentication_algorithm (str): Authentication algorithm (default: 'HMAC_MD5').
+                - authentication_algorithm (str): Authentication algorithm (default: 'HMAC_MD5');
+                  use 'SNMP_V2' for SNMPv2 with the community string in password.
                 - privacy_algorithm (str): Privacy algorithm (default: None).
                 - privacy_password (str): Privacy password for the SNMP configuration.
 

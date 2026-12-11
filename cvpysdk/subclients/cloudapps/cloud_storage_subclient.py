@@ -144,7 +144,7 @@ class CloudStorageSubclient(CloudAppsSubclient):
         for path in content:
             update_content.append({"path": path})
         for path in exclude_paths or []:
-            update_content.append({"excludepath": path})
+            update_content.append({"excludePath": path})
 
         self._set_subclient_properties("_content", update_content)
 

@@ -148,6 +148,23 @@ PROVIDER_PROTECTED_BY_MAP: dict = {
 }
 
 
+class RecommendationSolutionType(str, Enum):
+    """``solutionType`` values for ``PUT Asset/SmartProtect/Recommendations/Refresh``."""
+
+    CLOUD_RESOURCE_CLASSIFICATION = "CLOUD_RESOURCE_CLASSIFICATION"
+    BACKUP_POLICY_RECOMMENDATION = "BACKUP_POLICY_RECOMMENDATION"
+
+
+# Maps AssetProvider int value to the ``vendorType`` sent to the recommendations refresh API.
+# AZURE is verified from a HAR recording; AWS and GCP are inferred from the credential
+# vendor types used in credential_manager.py and are not yet verified for this API.
+RECOMMENDATION_VENDOR_TYPE_MAP: dict = {
+    1: "MICROSOFT_AZURE_TYPE",  
+    2: "AMAZON",        
+    3: "GOOGLE_CLOUD",  
+}
+
+
 class AzureConfigType(IntEnum):
     """Enumeration for different Azure configuration types."""
 

@@ -81,7 +81,8 @@ Instances:
 
     add_snowflake_instance()        --  Method to add new snowflake instance
  
-    create_azure_blob_discovery_grp()   -- Method to create azure blob discovery group
+    create_azure_storage_discovery_grp() -- Create an Azure storage discovery group
+    create_azure_blob_discovery_grp()    -- Backward-compatible Azure Blob discovery method
 
     add_gcp_memorystore_instance()  --  Method to add new GCP Memorystore instance
 
@@ -102,6 +103,8 @@ Instances:
     add_trello_instance()           --  Adds a new Trello instance to the given client
 
     add_mailchimp_instance()         --  Adds a new Mailchimp instance to the given client
+
+    add_shopify_instance()           --  Adds a new Shopify instance to the given client
 
     add_sap_iq_instance()           --  Adds a new SAP IQ instance (Cloud Apps type 107)
 
@@ -203,6 +206,7 @@ import copy
 import time
 import json
 
+from typing import Any, List, Optional
 from base64 import b64encode
 
 from .job import Job
@@ -2559,17 +2563,18 @@ class Instances(object):
 
 
 
-    def create_azure_blob_discovery_grp(
+    def create_azure_storage_discovery_grp(
             self,
             grp_name,
             plan_name,
             access_nodes=None,
             region=None,
-            extra_cloudapps_instance=None
+            extra_cloudapps_instance=None,
+            target_instance_type=6
         ):
-        """Create an Azure Blob Discovery GRP (Group) instance.
+        """Create an Azure storage Discovery GRP (Group) instance.
 
-        Step 1 of the GRP-based Azure Blob instance creation workflow.
+        Step 1 of the GRP-based Azure storage instance creation workflow.
 
         Args:
             grp_name: Name for the discovery GRP instance.
@@ -2582,6 +2587,8 @@ class Instances(object):
                     When provided, hosted infra is used instead of access nodes.
             extra_cloudapps_instance: Optional dictionary merged into cloudAppsInstance.
                     Elastic Compute settings are not supported with hosted infrastructure.
+            target_instance_type: Azure storage workload type (6=Blob, 21=Data Lake,
+                55=Files). Defaults to 6 for backward compatibility.
 
         Returns:
             int: The created GRP instance ID.
@@ -2593,6 +2600,11 @@ class Instances(object):
             raise SDKException('Instance', '101')
         if not isinstance(plan_name, str) or not plan_name.strip():
             raise SDKException('Plan', '101')
+        if target_instance_type not in (6, 21, 55):
+            raise SDKException(
+                'Instance', '101',
+                'target_instance_type must be 6 (Azure Blob), 21 (Azure Data Lake), or 55 (Azure Files)'
+            )
         if extra_cloudapps_instance is not None and not isinstance(extra_cloudapps_instance, dict):
             raise SDKException(
                 'Instance',
@@ -2662,7 +2674,7 @@ class Instances(object):
         discovery_rule = {
             'matchCriteria': 1,
             'discoveryTargetType': {
-                'targetInstanceType': 6,
+                'targetInstanceType': int(target_instance_type),
                 'targetAppType': 134
             }
         }
@@ -2706,7 +2718,7 @@ class Instances(object):
                     'azureResourceDiscoveryInstance': {
                         'crdInstanceType': {
                             'discoveryTarget': {
-                                'targetInstanceType': 6,
+                                'targetInstanceType': int(target_instance_type),
                                 'targetAppType': 134
                             }
                         },
@@ -2756,6 +2768,22 @@ class Instances(object):
             raise SDKException('Response', '102')
 
         raise SDKException('Response', '101', self._update_response_(response.text))
+
+    def create_azure_blob_discovery_grp(
+            self,
+            grp_name,
+            plan_name,
+            access_nodes=None,
+            region=None
+        ):
+        """Create an Azure Blob discovery group using the legacy method name."""
+        return self.create_azure_storage_discovery_grp(
+            grp_name=grp_name,
+            plan_name=plan_name,
+            access_nodes=access_nodes,
+            region=region,
+            target_instance_type=6,
+        )
 
     def add_hubspot_instance(self, instance_name, plan_name, hubspot_account_name, module_names):
         """Add a new HubSpot Cloud Apps instance to the Commcell.
@@ -4287,6 +4315,92 @@ class Instances(object):
         else:
             raise SDKException('Response', '101', self._update_response_(response.text))
 
+    def add_shopify_instance(self, instance_name, plan_name, connection_name, content=None, **kwargs):
+        """Add a Shopify Universal Workload instance to the CommCell.
+
+        Args:
+            instance_name (str): Name for the new Shopify instance.
+            plan_name (str): Name of the plan to associate with the instance.
+            connection_name (str): Name of the Shopify Cloud Apps connection.
+            content (list): Optional Shopify paths. The Universal Workload
+                protects the complete store when content is omitted.
+            **kwargs: Additional workload-specific request properties.
+
+        Returns:
+            Instance: The newly created Shopify instance object.
+        """
+        if self.has_instance(instance_name):
+            raise SDKException(
+                'Instance', '102', 'Instance "{0}" already exists.'.format(instance_name)
+            )
+
+        if not self._commcell_object.plans.has_plan(plan_name):
+            raise SDKException(
+                'Instance', '102',
+                'Plan "{0}" does not exist in the Commcell'.format(plan_name)
+            )
+
+        has_client = self._commcell_object.clients.has_client(connection_name)
+        has_credential = self._commcell_object.credentials.has_credential(connection_name)
+        if not has_client and not has_credential:
+            raise SDKException(
+                'Instance', '102',
+                'Connection "{0}" does not exist as a client or credential in the Commcell'.format(
+                    connection_name
+                )
+            )
+
+        plan = self._commcell_object.plans.get(plan_name)
+        account = {'name': connection_name}
+        if has_client:
+            client_obj = self._commcell_object.clients.get(connection_name)
+            account['id'] = int(client_obj.client_id)
+
+        request_json = {
+            'instanceName': instance_name,
+            'instanceType': 'SHOPIFY',
+            'plan': {
+                'id': int(plan.plan_id),
+                'name': plan_name
+            },
+            'account': account,
+            'content': content or ['<CloudDBEntity></CloudDBEntity>'],
+            'useResourcePoolInfo': True
+        }
+
+        if has_credential:
+            credential_obj = self._commcell_object.credentials.get(connection_name)
+            request_json['credential'] = {
+                'id': int(credential_obj.credential_id),
+                'name': connection_name
+            }
+
+        if kwargs:
+            request_json.update(kwargs)
+
+        flag, response = self._cvpysdk_object.make_request(
+            'POST', self._services['ADD_SHOPIFY_INSTANCE'], request_json
+        )
+        if flag:
+            if response.json():
+                response_data = response.json()
+                if 'id' in response_data and 'name' in response_data:
+                    self.refresh()
+                    return self.get(response_data['name'])
+                elif 'errorMessage' in response_data:
+                    raise SDKException(
+                        'Instance', '102',
+                        'Failed to create Shopify instance\nError: "{0}"'.format(
+                            response_data['errorMessage']
+                        )
+                    )
+                else:
+                    raise SDKException('Response', '102')
+            else:
+                raise SDKException('Response', '102')
+        else:
+            raise SDKException('Response', '101', self._update_response_(response.text))
+
     def add_sap_iq_instance(
             self,
             database_name: str,
@@ -4434,7 +4548,109 @@ class Instances(object):
         else:
             raise SDKException('Response', '101', self._update_response_(response.text))
 
+    def add_mondaydotcom_instance(
+            self,
+            instance_name: str,
+            plan_name: str,
+            credential_name: str,
+            content: List[str],
+            **kwargs: Any
+    ) -> Any:
+        """Add a new Monday.com Cloud Apps instance to the Commcell.
 
+        Args:
+            instance_name: Name for the Monday.com instance.
+            plan_name: Name of the plan to associate with the instance.
+            credential_name: Name of the Commvault credential entity.
+            content: Monday.com paths to protect as plain path strings.
+            **kwargs: Additional request fields to merge into the payload.
+
+        Returns:
+            Instance: Newly created Monday.com instance object.
+
+        Raises:
+            SDKException: If the plan or credential is missing or creation fails.
+
+        Example:
+            >>> instance = instances.add_mondaydotcom_instance(
+            ...     "Monday.com", "Monthly", "Monday Credential", ["/"]
+            ... )
+
+        #ai-gen-doc
+        """
+        from .subclients.cloudapps.mondaydotcom_subclient import MondayDotComSubclient
+
+        if self.has_instance(instance_name):
+            raise SDKException(
+                'Instance', '102',
+                'Instance "{0}" already exists.'.format(instance_name)
+            )
+
+        if not self._commcell_object.plans.has_plan(plan_name):
+            raise SDKException(
+                'Instance', '102',
+                'Plan "{0}" does not exist in the Commcell'.format(plan_name)
+            )
+
+        if not self._commcell_object.credentials.has_credential(credential_name):
+            raise SDKException(
+                'Instance', '102',
+                'Credential "{0}" does not exist in the Commcell'.format(credential_name)
+            )
+
+        plan = self._commcell_object.plans.get(plan_name)
+        credential = self._commcell_object.credentials.get(credential_name)
+
+        account = {'name': credential_name}
+        if self._commcell_object.clients.has_client(credential_name):
+            client = self._commcell_object.clients.get(credential_name)
+            account['id'] = int(client.client_id)
+
+        content_xml = [
+            MondayDotComSubclient._build_content_item(item)['path']
+            for item in (content or ['/'])
+        ]
+
+        request_json = {
+            'instanceName': instance_name,
+            'instanceType': 'MONDAYDOTCOM',
+            'plan': {
+                'id': int(plan.plan_id),
+                'name': plan_name
+            },
+            'account': account,
+            'content': content_xml,
+            'credential': {
+                'id': int(credential.credential_id),
+                'name': credential_name
+            },
+            'useResourcePoolInfo': True
+        }
+
+        if kwargs:
+            request_json.update(kwargs)
+
+        flag, response = self._cvpysdk_object.make_request(
+            'POST', self._services['ADD_MONDAYDOTCOM_INSTANCE'], request_json
+        )
+        if flag:
+            if response.json():
+                response_data = response.json()
+                if 'id' in response_data and 'name' in response_data:
+                    self.refresh()
+                    return self.get(response_data['name'])
+                if 'errorMessage' in response_data:
+                    raise SDKException(
+                        'Instance', '102',
+                        'Failed to create MondayDotCom instance\nError: "{0}"'.format(
+                            response_data['errorMessage']
+                        )
+                    )
+                raise SDKException('Response', '102')
+            raise SDKException('Response', '102')
+        raise SDKException(
+            'Response', '101', self._update_response_(response.text)
+        )
 
     def refresh(self):
         """Refresh the instances associated with the Agent of the selected Client."""

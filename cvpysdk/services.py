@@ -285,8 +285,10 @@ SERVICES_DICT_TEMPLATE = {
     'ADD_SERVICENOW_INSTANCE': '{0}V4/SAAS/ServiceNow/Instance',
     'ADD_AWS_S3_VECTORS_INSTANCE': '{0}V4/AI/AwsS3Vectors/Instance',
     'ADD_TRELLO_INSTANCE': '{0}V4/SAAS/AtlassianTrello/Instance',
+    'ADD_SHOPIFY_INSTANCE': '{0}V4/SAAS/Shopify/Instance',
     'ADD_GCP_FIRESTORE_INSTANCE': '{0}V4/AI/GCPFirestore/Instance',
     'ADD_SAP_IQ_INSTANCE': '{0}V4/AI/SybaseIq/Instance',
+    'ADD_MONDAYDOTCOM_INSTANCE': '{0}V4/SAAS/MondayDotCom/Instance',
     'MASKING_POLICY': '{0}MaskingPolicy',
 
     'DO_COMPLIANCE_SEARCH': '{0}Search',
@@ -729,6 +731,7 @@ SERVICES_DICT_TEMPLATE = {
     'GET_ALL_ROLES': '{0}IndexingGateway/GetAnalyticsRolesInfo',
     'GET_THREAT_INDICATORS': '{0}/Client/Anomaly',
     'GET_ALL_CLIENT_ANOMALIES': '{0}/Client/AnomalyRecord?filter=%s&clients=%s',
+    'GET_CLIENT_PARTNER_SIGNALS': '{0}/Client/AnomalyRecord?filter=0&clients=%s&showThirdPartyInfo=1',
     'CLEAR_ANOMALIES': '{0}/Client/PruneAnomalyRecord',
     'RUN_ANOMALY_SCAN': '{0}/EDiscoveryClients/OnDemandAnalytics',
     'ANOMALY_CLIENTS_COUNT':'{0}/clients/count?type=fileserver,vm,laptop',
@@ -788,6 +791,7 @@ SERVICES_DICT_TEMPLATE = {
     'RECOVERY_GROUP_RECOVERY_ENTITY': '{0}RecoveryGroup/%s/entity/%s',
     'RECOVERY_GROUP_THREATS_COUNT': '{0}RecoveryGroup/%s/KPI',
     'ALL_RECOVERY_RUNBOOKS': '{0}V4/RecoveryRunbook',
+    'ALL_RECOVERY_RUNBOOKS_WITH_LIMIT': '{0}V4/RecoveryRunbook?limit=%s',
     'RECOVERY_RUNBOOK': '{0}V4/RecoveryRunbook/%s?getSteps=true',
     'RECOVERY_RUNBOOK_RESOURCES': '{0}V4/RecoveryRunbook/%s/Resources',
 
@@ -861,6 +865,8 @@ SERVICES_DICT_TEMPLATE = {
     'GET_RESOURCES': '{0}Asset/Search',
 
     'GET_RESOURCE_TCO': '{0}Asset/TCO',
+
+    'REFRESH_RECOMMENDATIONS': '{0}Asset/SmartProtect/Recommendations/Refresh',
 
     # Data Posture 360 - Overview
     'DATA_POSTURE_SCAN_COVERAGE': '{0}DatasecurityGroup/Overview/ScanCoverage',
@@ -947,6 +953,10 @@ SERVICES_DICT_TEMPLATE = {
     'RESTORE_CLOUD_CONFIG_SUBCLIENT': '{0}v4/Cloud/CloudConfig/Subclient/%s/Restore',
     'GET_CLOUD_CONFIG_RESTORE_METADATA': '{0}v4/Cloud/CloudConfig/Job/%s/RestoreMetadata?clientId=%s',
     'RESET_CLOUD_CONFIG_SUBCLIENT_RESTORE': '{0}v4/Cloud/CloudConfig/Subclient/%s/Restore/%s/reset',
+    'GET_CLOUD_CONFIG_SUBCLIENTS': '{0}v4/Cloud/CloudConfig/Subclients?hardRefresh=true&fq=name%%3Aeq%%3A%s',
+    'CREATE_AZURE_PROTECTION_GROUP': '{0}V4/protectiongroup/azure',
+    'GET_AZURE_PROTECTION_GROUPS': '{0}V4/protectiongroup/azure?fl=protectionGroups&hardRefresh=true&fq=name%%3Aeq%%3A%s',
+    'DELETE_PROTECTION_GROUP': '{0}V4/ProtectionGroup/%s',
 
 }
 

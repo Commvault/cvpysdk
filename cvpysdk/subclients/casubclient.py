@@ -68,8 +68,10 @@ class CloudAppsSubclient(Subclient):
         from .cloudapps.aws_s3_vectors_subclient import AwsS3VectorsSubclient
         from .cloudapps.servicenow_subclient import ServiceNowSubclient
         from .cloudapps.trello_subclient import TrelloSubclient
+        from .cloudapps.shopify_subclient import ShopifySubclient
         from .cloudapps.gcp_firestore_subclient import GCPFirestoreSubclient
         from .cloudapps.sap_iq_subclient import SapIqSubclient
+        from .cloudapps.mondaydotcom_subclient import MondayDotComSubclient
 
         instance_types = {
             1: GoogleSubclient,
@@ -83,6 +85,7 @@ class CloudAppsSubclient(Subclient):
             15: CloudStorageSubclient,  # Openstack Subclient
             20: CloudStorageSubclient,  # Google Cloud Instance
             21: CloudStorageSubclient,  # azure data lake gen2
+            55: CloudStorageSubclient,  # Azure Files Storage
             26: CloudDatabaseSubclient,  # Amazon Redshift subclient
             27: CloudDatabaseSubclient,  # Amazon Document DB subclient
             25: CloudStorageSubclient,  # AliBaba
@@ -110,10 +113,12 @@ class CloudAppsSubclient(Subclient):
             105: MailchimpSubclient,  # Mailchimp Subclient
             103: TrelloSubclient,  # Trello Subclient
             134: TrelloSubclient,  # Trello Subclient (legacy/inferred id)
+            101: ShopifySubclient,  # Shopify Universal Workload
             98: HubSpotSubclient,   # HubSpot Subclient
             49: ServiceNowSubclient,  # ServiceNow Subclient (numeric cloud app type)
             89: GCPFirestoreSubclient,  # GCPFirestore Subclient
-            107: SapIqSubclient  # SAP IQ Subclient
+            107: SapIqSubclient,  # SAP IQ Subclient
+            87: MondayDotComSubclient  # MondayDotCom Subclient
         }
 
         cloud_apps_instance_type = backupset_object._instance_object._properties[

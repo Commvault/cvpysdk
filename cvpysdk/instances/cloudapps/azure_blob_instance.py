@@ -70,11 +70,12 @@ class ObjectStorageAzureBase(CloudStorageInstance):
             rule_display_name='All storage accounts',
             rule_type=1000,
             rule_value='',
-            match_type=1
+            match_type=1,
+            target_instance_type=6
         ):
-        """Update discovery rules on this Azure Blob Discovery GRP instance.
+        """Update discovery rules on an Azure storage Discovery GRP instance.
 
-        Step 2 of the GRP-based Azure Blob instance creation workflow.
+        Step 2 of the GRP-based Azure storage instance creation workflow.
 
         Args:
             plan_name: Plan name to associate with rule.
@@ -84,10 +85,18 @@ class ObjectStorageAzureBase(CloudStorageInstance):
                     - 2: Match storage account by name.
             rule_value: Value to match (empty for 'all', or account name for type 2).
             match_type: Match type (1=contains).
+            target_instance_type: Azure storage workload type (6=Blob, 21=Data Lake,
+                55=Files). Defaults to 6 for backward compatibility.
 
         Raises:
             SDKException: On API failure.
         """
+        if target_instance_type not in (6, 21, 55):
+            raise SDKException(
+                'Instance', '101',
+                'target_instance_type must be 6 (Azure Blob), 21 (Azure Data Lake), or 55 (Azure Files)'
+            )
+
         plan_id = None
         plan_name_resolved = plan_name.strip()
         if self._commcell_object.plans.has_plan(plan_name_resolved):
@@ -114,7 +123,7 @@ class ObjectStorageAzureBase(CloudStorageInstance):
                     'azureResourceDiscoveryInstance': {
                         'crdInstanceType': {
                             'discoveryTarget': {
-                                'targetInstanceType': 6,
+                                'targetInstanceType': int(target_instance_type),
                                 'targetAppType': 134
                             }
                         },
@@ -122,7 +131,7 @@ class ObjectStorageAzureBase(CloudStorageInstance):
                             'rules': [{
                                 'matchCriteria': 1,
                                 'discoveryTargetType': {
-                                    'targetInstanceType': 6,
+                                    'targetInstanceType': int(target_instance_type),
                                     'targetAppType': 134
                                 },
                                 'region': {},

@@ -540,6 +540,7 @@ class HypervisorType(Enum):
     NUTANIX_PRISM_CENTRAL = "nutanix prism central"
     MORPHEUS = "HPE Morpheus VM Essentials"
     CLOUDSTACK = "Apache CloudStack"
+    OPENNEBULA = "OpenNebula"
 
 class AppIDAType(Enum):
     """Class to maintain all the app ida constants"""
@@ -910,7 +911,8 @@ class VsInstanceType:
         1501: "kubernetes",
         1600: "proxmox_ve",
         1700: "morpheus_data",
-        1800: "apache_cloudstack"
+        1800: "apache_cloudstack",
+        2201: "opennebula"
     }
 
 
