@@ -34,6 +34,9 @@ Classes:
             get_azure_protection_groups()   -- List Azure protection groups matching a name.
             delete_protection_group()       -- Delete a protection group by ID.
             get_subclients_by_name()        -- List Cloud Config subclients matching a name.
+            reset_azure_restore()           -- Reset an Azure Cloud Config restore and clean up recovered resources.
+            reset_restore()                 -- Alias of reset_azure_restore(), kept for backward compatibility.
+            reset_gcp_restore()             -- Reset a GCP Cloud Config restore and clean up recovered resources.
 """
 
 from typing import Any, Dict, List, Optional
@@ -408,13 +411,13 @@ class CloudConfig:
         response_string = self._commcell._update_response_(response.text)
         raise SDKException('Response', '101', response_string)
 
-    def reset_restore(
+    def reset_azure_restore(
         self,
         subclient_id: int,
         restore_job_id: int,
         recovered_resource_group_ids: list
     ) -> bool:
-        """Reset a Cloud Config restore job and clean up recovered Azure resources.
+        """Reset an Azure Cloud Config restore job and clean up recovered Azure resources.
 
         Calls POST /v4/Cloud/CloudConfig/Subclient/{subclientId}/Restore/{restoreJobId}/reset.
 
@@ -429,12 +432,75 @@ class CloudConfig:
         Raises:
             SDKException: If API call fails or returns errorCode != 0.
         """
-        url = self._services['RESET_CLOUD_CONFIG_SUBCLIENT_RESTORE'] % (subclient_id, restore_job_id)
         payload = {
             "azure": {
                 "recoveredResourceGroupIds": recovered_resource_group_ids
             }
         }
+        return self._reset_restore(subclient_id, restore_job_id, payload)
+
+    def reset_restore(
+        self,
+        subclient_id: int,
+        restore_job_id: int,
+        recovered_resource_group_ids: list
+    ) -> bool:
+        """Reset an Azure Cloud Config restore job (backward compatible alias).
+
+        Note:
+            This method is Azure specific. It delegates to :meth:`reset_azure_restore`
+            and is kept only so existing callers do not break. New code should call
+            :meth:`reset_azure_restore`, or :meth:`reset_gcp_restore` for GCP.
+
+        Args:
+            subclient_id (int): Cloud Config subclient ID used for restore.
+            restore_job_id (int): Restore job ID.
+            recovered_resource_group_ids (list): Recovered resource group IDs from restore metadata.
+
+        Returns:
+            bool: True if reset API call succeeds.
+
+        Raises:
+            SDKException: If API call fails or returns errorCode != 0.
+        """
+        return self.reset_azure_restore(subclient_id, restore_job_id, recovered_resource_group_ids)
+
+    def reset_gcp_restore(self, subclient_id: int, restore_job_id: int) -> bool:
+        """Reset a GCP Cloud Config restore job and clean up the recovered resources.
+
+        Calls POST /v4/Cloud/CloudConfig/Subclient/{subclientId}/Restore/{restoreJobId}/reset
+        with an empty ``gcp`` body; the server works out the recovered resources itself.
+
+        Args:
+            subclient_id (int): Cloud Config subclient ID used for restore.
+            restore_job_id (int): Restore job ID.
+
+        Returns:
+            bool: True if reset API call succeeds.
+
+        Raises:
+            SDKException: If API call fails or returns errorCode != 0.
+
+        Example:
+            >>> cloud_config.reset_gcp_restore(33, 188)
+        """
+        return self._reset_restore(subclient_id, restore_job_id, {"gcp": {}})
+
+    def _reset_restore(self, subclient_id: int, restore_job_id: int, payload: Dict[str, Any]) -> bool:
+        """Send the restore reset request with a cloud specific payload.
+
+        Args:
+            subclient_id (int): Cloud Config subclient ID used for restore.
+            restore_job_id (int): Restore job ID.
+            payload (dict): Cloud specific reset payload.
+
+        Returns:
+            bool: True if reset API call succeeds.
+
+        Raises:
+            SDKException: If API call fails or returns errorCode != 0.
+        """
+        url = self._services['RESET_CLOUD_CONFIG_SUBCLIENT_RESTORE'] % (subclient_id, restore_job_id)
         flag, response = self._cvpysdk_object.make_request('POST', url=url, payload=payload)
 
         if flag:

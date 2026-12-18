@@ -37,6 +37,8 @@ ResourcePools:
 
         get_resource_pools_by_region()      --  returns resource pools filtered by region name
 
+        get_access_node_proxies()           --  resolves access nodes of given pools to proxy names
+
         get_cleanroom_resource_pools()      --  returns all resource pools whose resourcePoolSubType bitmask includes Cleanroom
 
         get_resource_pools_by_operation_type() --  returns resource pools filtered by the
@@ -415,15 +417,16 @@ class ResourcePools:
                         break
         return resource_pools
 
-    def get_resource_pools_by_region(self, region_name: str) -> dict:
+    def get_resource_pools_by_region(self, region_name: str, pools: dict = None) -> dict:
         """Return resource pools filtered by region name.
 
-        This method matches pools based on the region name present at
-        ``regionInfo.regionEntity.regionName`` in each pool's details. Matching is
-        case-insensitive.
+        Matches against the ``regions`` list and the singular ``region`` key of each pool's
+        details. Matching is case-insensitive.
 
         Args:
             region_name (str): Region name to filter by (case-insensitive), e.g. ``"eastus2"``.
+            pools (dict, optional): Subset of pools (name -> details) to filter. Defaults to all
+                resource pools of the CommServe.
 
         Returns:
             dict: Mapping of resource pool name to its details dictionary for all matching pools.
@@ -438,11 +441,48 @@ class ResourcePools:
 
         #ai-gen-doc
         """
+        target_region = (region_name or '').lower()
         resource_pools = {}
-        for pool_name, pool_details in self._pools.items():
-            if pool_details.get('region', {}).get('name', '').lower() == region_name.lower():
+        source_pools = self._pools if pools is None else pools
+        for pool_name, pool_details in source_pools.items():
+            pool_regions = pool_details.get('regions') or []
+            if not pool_regions and pool_details.get('region'):
+                pool_regions = [pool_details['region']]
+            region_names = {(region.get('name') or '').lower() for region in pool_regions}
+            if target_region in region_names:
                 resource_pools[pool_name] = pool_details
         return resource_pools
+
+    def get_access_node_proxies(self, pools: dict = None) -> list:
+        """Resolve access nodes of the given resource pools to proxy (client) names.
+
+        Client-group access nodes are intersected with the virtualization access nodes
+        so only actual VSA proxies are included; client access nodes are added as-is.
+
+        Args:
+            pools (dict, optional): Mapping of pool name to pool details dict. Defaults to all
+                resource pools of the CommServe.
+
+        Returns:
+            list: Lowercased, de-duplicated proxy/client names across the given pools.
+
+        #ai-gen-doc
+        """
+        source_pools = self._pools if pools is None else pools
+        va_nodes = {client.lower() for client in self._commcell_object.clients.virtualization_access_nodes}
+        proxies = set()
+        for pool_details in source_pools.values():
+            for access_node in pool_details.get('accessNodes') or []:
+                node_name = access_node.get('name')
+                if not node_name:
+                    continue
+                if access_node.get('type') == 'CLIENT_GROUP':
+                    group = self._commcell_object.client_groups.get(node_name)
+                    group_clients = {client.lower() for client in group.associated_clients}
+                    proxies.update(va_nodes.intersection(group_clients))
+                else:
+                    proxies.add(node_name.lower())
+        return list(proxies)
 
     def get_resource_pools_by_operation_type(self, operation_type: 'ResourcePoolSubType | int') -> dict:
         """Return resource pools whose ``resourcePoolSubType`` bitmask has the given operation type bit set.

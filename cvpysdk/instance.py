@@ -1568,17 +1568,25 @@ class Instances(object):
             "native": "NATIVE",
             "repmgr": "REPMGR",
             "patroni": "PATRONI",
-            "edb_efm": "EDB_EFM"
+            "edb_efm": "EDB_EFM",
+            "alloydb_omni": 5
         }
         if cluster_type_value not in cluster_manager_map:
             raise SDKException(
                 "Instance",
                 "101",
-                "unsupported cluster_type: {0}. Supported values: native, repmgr, patroni, edb_efm".format(
+                "unsupported cluster_type: {0}. Supported values: native, repmgr, patroni, edb_efm, alloydb_omni".format(
                     cluster_type
                 )
             )
         cluster_manager_value = cluster_manager_map[cluster_type_value]
+        if cluster_type_value == "alloydb_omni":
+            self._add_alloydb_omni_instance(
+                instance_name, cluster_manager_value, **kwargs
+            )
+            return self._get_cluster_instance_after_add(
+                instance_name, kwargs.get("cluster_client_name", instance_name)
+            )
         normalized_nodes = []
         for node in nodes:
             if not isinstance(node, dict):
@@ -1597,7 +1605,7 @@ class Instances(object):
                 "bin_dir": bin_dir,
                 "lib_dir": lib_dir
             }
-            if cluster_type_value == "patroni":
+            if cluster_type_value in ("patroni", "edb_efm"):
                 normalized_node["cluster_bin"] = node.get("cluster_bin")
                 normalized_node["cluster_conf"] = node.get("cluster_conf")
             normalized_nodes.append(normalized_node)
@@ -1625,7 +1633,7 @@ class Instances(object):
             }
             if archive_dir:
                 postgres_props["ArchiveLogDirectory"] = archive_dir
-            if cluster_type_value == "patroni":
+            if cluster_type_value in ("patroni", "edb_efm"):
                 cluster_manager_binary_path = (
                         node.get("cluster_bin") or kwargs.get("cluster_manager_binary_path")
                 )
@@ -1682,7 +1690,21 @@ class Instances(object):
         if archive_dir:
             request_json["instanceProperties"]["postGreSQLInstance"]["ArchiveLogDirectory"] = archive_dir
         self._process_add_response(request_json)
-        cluster_client_name = kwargs.get("cluster_client_name", instance_name)
+        return self._get_cluster_instance_after_add(
+            instance_name, kwargs.get("cluster_client_name", instance_name)
+        )
+
+    def _get_cluster_instance_after_add(
+            self, instance_name: str, cluster_client_name: str) -> "Instance":
+        """Return the PostgreSQL instance from its cluster pseudo client.
+        Args:
+            instance_name (str): Name of the instance to retrieve.
+            cluster_client_name (str): Name of the pseudo client.
+        Returns:
+            Instance: The created PostgreSQL instance.
+        Example:
+            instance = instances._get_cluster_instance_after_add("db", "db")
+        """
         if self._commcell_object.clients.has_client(cluster_client_name):
             cluster_client = self._commcell_object.clients.get(cluster_client_name)
             if cluster_client.agents.has_agent("postgresql"):
@@ -1692,6 +1714,109 @@ class Instances(object):
                     return cluster_instances.get(instance_name)
 
         raise SDKException("Instance", "102", "Failed to locate instance after creation: {0}".format(instance_name))
+
+    def _add_alloydb_omni_instance(
+            self, instance_name: str, cluster_manager_value: int,
+            **kwargs) -> None:
+        """Add an AlloyDB Omni instance to an existing PostgreSQL pseudo client.
+        Args:
+            instance_name (str): Instance name.
+            cluster_manager_value (int): AlloyDB Omni cluster manager ID.
+            **kwargs: Arguments accepted by add_postgresql_cluster_instance.
+                Required keys are plan_name, credential_name,
+                k8s_credential_name, access_nodes, cluster_name, and namespace.
+        Returns:
+            None
+        """
+        for key in ("plan_name", "credential_name", "k8s_credential_name",
+                    "access_nodes", "cluster_name", "namespace"):
+            if not kwargs.get(key):
+                raise SDKException(
+                    "Instance", "101",
+                    "{0} is mandatory for alloydb_omni".format(key)
+                )
+        access_nodes = kwargs["access_nodes"]
+        if isinstance(access_nodes, str):
+            access_nodes = [access_nodes]
+        elif not isinstance(access_nodes, (list, tuple)):
+            raise SDKException(
+                "Instance", "101",
+                "access_nodes should be a string or a list of client names"
+            )
+        if not access_nodes:
+            raise SDKException(
+                "Instance", "101",
+                "access_nodes should contain at least one client name"
+            )
+        for credential_name in (
+                kwargs["credential_name"], kwargs["k8s_credential_name"]):
+            if not self._commcell_object.credentials.has_credential(credential_name):
+                raise SDKException(
+                    "Instance", "101",
+                    "credential does not exist: {0}".format(credential_name))
+        cluster_client_name = kwargs.get("cluster_client_name", instance_name)
+        self._commcell_object.clients.get(cluster_client_name)
+        plan_obj = self._commcell_object.plans.get(kwargs["plan_name"])
+        db_credential = self._commcell_object.credentials.get(kwargs["credential_name"])
+        k8s_credential = self._commcell_object.credentials.get(kwargs["k8s_credential_name"])
+        member_servers = []
+        for access_node in access_nodes:
+            client_obj = self._commcell_object.clients.get(access_node)
+            member_servers.append({
+                "client": {
+                    "_type_": 3,
+                    "clientId": int(client_obj.client_id),
+                    "clientName": client_obj.client_name
+                }
+            })
+
+        request_json = {
+            "instanceProperties": {
+                "instance": {
+                    "instanceName": instance_name,
+                    "clientName": cluster_client_name,
+                    "appName": "PostgreSQL"
+                },
+                "planEntity": {
+                    "planName": plan_obj.plan_name,
+                    "planId": int(plan_obj.plan_id)
+                },
+                "credentialEntity": {
+                    "credentialId": int(db_credential.credential_id),
+                    "credentialName": db_credential.credential_name
+                },
+                "postGreSQLInstance": {
+                    "standbyOptions": {
+                        "useMasterForDataBkp": kwargs.get(
+                            "use_master_for_data_bkp", True
+                        ),
+                        "useMasterForLogBkp": kwargs.get(
+                            "use_master_for_log_bkp", False
+                        ),
+                        "useMasterForDumpBkp": kwargs.get(
+                            "use_master_for_dump_bkp", False
+                        )
+                    },
+                    "dbClusterManager": cluster_manager_value,
+                    "databaseCredential": {
+                        "credentialId": int(db_credential.credential_id)
+                    },
+                    "k8sDBInfo": {
+                        "k8sDbEngine": 1,
+                        "k8sDbName": kwargs["cluster_name"],
+                        "k8sDbNamespace": kwargs["namespace"],
+                        "k8sCredential": {
+                            "credentialId": int(k8s_credential.credential_id),
+                            "credentialName": k8s_credential.credential_name
+                        },
+                        "k8sAccessNodes": {
+                            "memberServers": member_servers
+                        }
+                    }
+                }
+            }
+        }
+        self._process_add_response(request_json)
 
     @property
     def _general_properties_json(self):

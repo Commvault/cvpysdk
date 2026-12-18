@@ -1160,13 +1160,13 @@ class Credentials(object):
             raise SDKException('Response', '101', response_string)
         self.refresh()
 
-
     def add_gcp_credential(
-        self,
-        credential_name: str,
-        key_file_path: str,
-        description: str = "",
-        key_expiry_interval: int = 90
+            self,
+            credential_name: str,
+            key_file_path: str,
+            description: str = "",
+            key_expiry_interval: int = 90,
+            **kwargs: Any
     ) -> int:
         """Create a GCP service account credential for cloud discovery.
 
@@ -1175,6 +1175,10 @@ class Credentials(object):
             key_file_path: path to the service account json key file
             description: Optional description for the credential.
             key_expiry_interval: Key expiry interval in days (default: 90).
+            **kwargs: Optional GCP settings. Supported values are:
+                impersonate_sa (bool): Enable impersonation of the service account (default: False).
+                discovery_service_account_prefix (str): Prefix for the discovery service account
+                    created when impersonation is enabled.
 
         Returns:
             int: The credential ID assigned by the server.
@@ -1187,9 +1191,14 @@ class Credentials(object):
             ...     credential_name="gcp_cred_1",
             ...     key_file_path="gcp_cred_1.json",
             ...     description="GCP creds for TC 000012",
-            ...     key_expiry_interval=30
+            ...     key_expiry_interval=30,
+            ...     impersonate_sa=True,
+            ...     discovery_service_account_prefix="commvault-discovery-sa"
             ... )
         """
+        impersonate_sa = kwargs.get("impersonate_sa", False)
+        discovery_service_account_prefix = kwargs.get("discovery_service_account_prefix")
+
         with open(key_file_path, 'r') as f:
             key_data = json.load(f)
 
@@ -1211,6 +1220,11 @@ class Credentials(object):
             "connectString": "",
             "dbName": "",
         }
+        if impersonate_sa is not None:
+            payload["impersonateSA"] = impersonate_sa
+        if discovery_service_account_prefix is not None:
+            payload["discoveryServiceAccountPrefix"] = discovery_service_account_prefix
+
         url = self._services['ADD_CREDENTIALS']
         flag, response = self._commcell_object._cvpysdk_object.make_request('POST', url, payload)
         if flag:
@@ -1222,6 +1236,66 @@ class Credentials(object):
             raise SDKException('Response', '102', "Empty response received while creating GCP credential.")
         else:
             raise SDKException('Response', '101', self._commcell_object._update_response_(response.text))
+
+    def add_gcp_instance_attached(
+            self,
+            credential_name: str,
+            **kwargs: Any
+    ) -> int:
+        """Create a GCP instance-attached service account credential.
+
+        Args:
+            credential_name: Unique name for the credential.
+            **kwargs: Optional credential settings. Supported values are:
+                discovery_service_account_prefix (str): Prefix for the discovery service account.
+                description (str): Description for the credential. Defaults to
+                    "Discovery credential with service account".
+                key_expiry_interval (int): Key expiry interval in days (default: 0).
+                impersonate_sa (bool): Whether to enable service account impersonation.
+                    When omitted, the field is not included in the request.
+
+        Returns:
+            int: The credential ID assigned by the server.
+
+        Raises:
+            SDKException: If credential creation fails.
+
+        Example:
+            >>> cred_id = credentials.add_gcp_instance_attached(
+            ...     credential_name="gcp_instance_attached",
+            ...     discovery_service_account_prefix="commvault-discovery-sa-admin"
+            ... )
+        """
+        discovery_service_account_prefix = kwargs.get("discovery_service_account_prefix")
+        description = kwargs.get("description", "Discovery credential with service account")
+        key_expiry_interval = kwargs.get("key_expiry_interval", 0)
+        impersonate_sa = kwargs.get("impersonate_sa")
+
+        payload = {
+            "accountType": "CLOUD_ACCOUNT",
+            "vendorType": "GOOGLE_CLOUD_PLATFORM",
+            "authType": "GOOGLE_CLOUD_INSTANCE_ATTACHED_SERVICE_ACCOUNT",
+            "name": credential_name,
+            "description": description,
+            "keyExpiryInterval": key_expiry_interval,
+        }
+        if impersonate_sa is not None:
+            payload["impersonateSA"] = impersonate_sa
+        if discovery_service_account_prefix is not None:
+            payload["discoveryServiceAccountPrefix"] = discovery_service_account_prefix
+
+        url = self._services['ADD_CREDENTIALS']
+        flag, response = self._commcell_object._cvpysdk_object.make_request('POST', url, payload)
+        if flag:
+            if response.json():
+                cred_id = response.json().get("id", 0)
+                if cred_id:
+                    return cred_id
+                raise SDKException(
+                    'Response', '102', "Credential creation response did not include credential ID."
+                )
+            raise SDKException('Response', '102', "Empty response received while creating GCP credential.")
+        raise SDKException('Response', '101', self._commcell_object._update_response_(response.text))
 
     def add_access_token_credential(
             self,

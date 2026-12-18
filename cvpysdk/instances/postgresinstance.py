@@ -87,6 +87,14 @@ PostgreSQLInstance instance Attributes
 
     **postgres_ssl_cert_file**           --  Returns SSL cert file path
 
+    **is_alloydb_omni**                  --  Returns True if the instance is an AlloyDB Omni cluster
+
+    **alloydb_cluster_name**             --  Returns the AlloyDB Omni cluster (Kubernetes database) name
+
+    **alloydb_namespace**                --  Returns the Kubernetes namespace of the AlloyDB Omni cluster
+
+    **alloydb_access_nodes**             --  Returns the access node clients of the AlloyDB Omni cluster
+
 """
 
 from __future__ import absolute_import
@@ -463,6 +471,57 @@ class PostgreSQLInstance(Instance):
         #ai-gen-doc
         """
         return self._properties.get("postGreSQLInstance", {}).get("sslOpt", {}).get("sslCert", "")
+
+    @property
+    def _k8s_db_info(self) -> dict:
+        """Returns the k8sDBInfo of the instance, empty for a non Kubernetes instance."""
+        return self._properties.get("postGreSQLInstance", {}).get("k8sDBInfo", {}) or {}
+
+    @property
+    def is_alloydb_omni(self) -> bool:
+        """Check whether the instance is an AlloyDB Omni cluster instance.
+
+        Returns:
+            True when the Kubernetes database engine of the instance is AlloyDB Omni, else False.
+
+        #ai-gen-doc
+        """
+        engine = self._k8s_db_info.get("k8sDbEngine")
+        return engine in (1, "ALLOYDB_OMNI")
+
+    @property
+    def alloydb_cluster_name(self) -> str:
+        """Get the AlloyDB Omni cluster name (Kubernetes database name).
+
+        Returns:
+            The cluster name, empty string for a non AlloyDB Omni instance.
+
+        #ai-gen-doc
+        """
+        return self._k8s_db_info.get("k8sDbName", "")
+
+    @property
+    def alloydb_namespace(self) -> str:
+        """Get the Kubernetes namespace of the AlloyDB Omni cluster.
+
+        Returns:
+            The namespace, empty string for a non AlloyDB Omni instance.
+
+        #ai-gen-doc
+        """
+        return self._k8s_db_info.get("k8sDbNamespace", "")
+
+    @property
+    def alloydb_access_nodes(self) -> list:
+        """Get the access node clients of the AlloyDB Omni cluster.
+
+        Returns:
+            List of dicts with clientId and clientName, empty for a non AlloyDB Omni instance.
+
+        #ai-gen-doc
+        """
+        members = self._k8s_db_info.get("k8sAccessNodes", {}).get("memberServers", [])
+        return [member["client"] for member in members if member.get("client")]
 
     def change_sa_password(self, value: str) -> None:
         """Change the password for the PostgreSQL user (SA user).
