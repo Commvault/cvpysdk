@@ -38,6 +38,9 @@ ArrayManagement:
     revert()                    --  Method for revert operation
 
     reconcile()                 --  Method for recon operation
+    get_array_list()            --  Retrieve storage arrays
+    get_supported_vendors()     --  Retrieve supported storage array vendors
+    get_vendor_snap_configs()   --  Retrieve Snap configurations for a vendor
 
     add_array()                 --  Method to add array
 
@@ -56,6 +59,11 @@ from typing import Any, Optional
 from .job import Job
 from .exception import SDKException
 
+# These keys are part of the API payload contract; change them only with corresponding API changes.
+ARRAY_LIST_KEY = 'arrayList'
+VENDOR_LIST_KEY = 'vendorList'
+CONFIG_LIST_KEY = 'configList'
+
 class ArrayManagement(object):
     """
     Manages array-related operations within the Commcell environment.
@@ -71,6 +79,7 @@ class ArrayManagement(object):
         - Force unmount and force delete operations for robust management
         - Delete and revert volumes to previous states
         - Reconcile array states and configurations
+        - Retrieve registered storage arrays
         - Add new arrays with vendor-specific configurations
         - Edit existing arrays with granular update levels
         - Delete arrays from the Commcell environment
@@ -100,6 +109,109 @@ class ArrayManagement(object):
         self._SNAP_OPS = self._commcell_object._services['SNAP_OPERATIONS']
         self.storage_arrays = self._commcell_object._services['STORAGE_ARRAYS']
         self.atlas_array = self._commcell_object._services['ATLAS_ARRAYS']
+
+    def get_array_list(self) -> list:
+        """Return the storage arrays registered with the Commcell.
+
+        Returns:
+            list: Storage array records from the StorageArrays API.
+
+        Raises:
+            SDKException: If the request fails or the response is invalid.
+
+        Example:
+            >>> arrays = commcell.array_management.get_array_list()
+            >>> print(arrays)
+        """
+        flag, response = self._commcell_object._cvpysdk_object.make_request(
+            'GET', self.storage_arrays
+        )
+        if not flag:
+            response_string = self._commcell_object._update_response_(response.text)
+            raise SDKException('Response', '101', response_string)
+        if response is None:
+            raise SDKException('Response', '102')
+
+        try:
+            response_json = response.json()
+        except ValueError as exc:
+            raise SDKException('Response', '103', str(exc)) from exc
+
+        if (not isinstance(response_json, dict) or
+                not isinstance(response_json.get(ARRAY_LIST_KEY), list)):
+            raise SDKException('Response', '104')
+
+        return response_json[ARRAY_LIST_KEY]
+
+    def get_supported_vendors(self) -> list:
+        """Return the supported storage array vendors.
+
+        Returns:
+            list: Vendor records from the StorageArrays/Vendors response.
+
+        Raises:
+            SDKException: If the request fails or the response is invalid.
+
+        Example:
+            >>> vendors = commcell.array_management.get_supported_vendors()
+            >>> print(vendors)
+        """
+        url = self._commcell_object._services['STORAGE_ARRAY_VENDORS']
+        flag, response = self._commcell_object._cvpysdk_object.make_request('GET', url)
+        if not flag:
+            response_string = self._commcell_object._update_response_(response.text)
+            raise SDKException('Response', '101', response_string)
+        if response is None:
+            raise SDKException('Response', '102')
+        try:
+            details = response.json()
+        except ValueError as exc:
+            raise SDKException('Response', '104', str(exc)) from exc
+
+        if not isinstance(details, dict) or not isinstance(details.get('error'), dict):
+            raise SDKException('Response', '104', "Missing vendor response error status.")
+        error = details['error']
+        if 'errorCode' not in error:
+            raise SDKException('Response', '104', "Missing vendor response errorCode.")
+        if error['errorCode'] != 0:
+            raise SDKException('Response', '101', str(error))
+        return details[VENDOR_LIST_KEY]
+
+    def get_vendor_snap_configs(self, vendor_id: int) -> list:
+        """Return the Snap configurations supported by a storage array vendor.
+
+        Args:
+            vendor_id: ID of the storage array vendor.
+
+        Returns:
+            list: Snap configuration records for the vendor. Empty when the vendor
+                does not support Snap configurations.
+
+        Raises:
+            ValueError: If vendor_id is not a positive integer.
+            SDKException: If the request fails or the response is invalid.
+
+        Example:
+            >>> configs = commcell.array_management.get_vendor_snap_configs(28)
+            >>> print([config['name'] for config in configs])
+        """
+        if isinstance(vendor_id, bool) or not isinstance(vendor_id, int) or vendor_id <= 0:
+            raise ValueError('vendor_id must be a positive integer.')
+        url = self._commcell_object._services['STORAGE_ARRAY_VENDOR_CONFIGS'] % vendor_id
+        flag, response = self._commcell_object._cvpysdk_object.make_request('GET', url)
+        if not flag:
+            response_string = self._commcell_object._update_response_(response.text)
+            raise SDKException('Response', '101', response_string)
+        if response is None:
+            raise SDKException('Response', '102')
+        try:
+            details = response.json()
+        except ValueError as exc:
+            raise SDKException('Response', '104', str(exc)) from exc
+
+        if not isinstance(details, dict) or not isinstance(details.get(CONFIG_LIST_KEY), list):
+            raise SDKException('Response', '104', f"Missing vendor {CONFIG_LIST_KEY}.")
+        return details[CONFIG_LIST_KEY]
 
     def _snap_operation(
         self,

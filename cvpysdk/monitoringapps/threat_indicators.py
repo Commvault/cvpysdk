@@ -65,6 +65,8 @@ TAServer:
 
     clear_anomaly()                     --  clears the anomalies present for this client
 
+    mark_safe_threats()                 --  marks selected infected or encrypted files safe
+
 Server Attributes:
 
     **anomaly_records**             --  returns the list of anomaly records for this client
@@ -741,6 +743,97 @@ class TAServer:
                 self.refresh()
                 return
         self._response_not_success(response)
+
+    def mark_safe_threats(
+        self,
+        file_paths: list[str],
+        agent_name: str,
+        instance_name: str,
+        backupset_name: str,
+        subclient_name: str,
+        mark_infected_files_safe: bool = True,
+        mark_encrypted_files_safe: bool = True
+    ) -> None:
+        """Mark selected infected and/or encrypted files safe for this client.
+
+        All paths must belong to the named agent, instance, backupset, and
+        subclient. Both categories are marked safe by default; either can be
+        disabled independently.
+
+        Args:
+            file_paths: Non-empty list of full file paths to mark safe.
+            agent_name: Name of the agent containing the files.
+            instance_name: Name of the instance containing the files.
+            backupset_name: Name of the backupset containing the files.
+            subclient_name: Name of the subclient containing the files.
+            mark_infected_files_safe: Whether to mark infected files safe.
+            mark_encrypted_files_safe: Whether to mark encrypted files safe.
+
+        Returns:
+            None
+
+        Raises:
+            SDKException: If the input, client association, or API response is invalid.
+
+        Example:
+            >>> server.mark_safe_threats(
+            ...     [r'C:\data\file.txt'], 'File System', 'DefaultInstanceName',
+            ...     'defaultBackupSet', 'default')
+        """
+        if (not isinstance(file_paths, list) or not file_paths or
+                any(not isinstance(path, str) or not path.strip() for path in file_paths) or
+                not isinstance(agent_name, str) or not agent_name.strip() or
+                not isinstance(instance_name, str) or not instance_name.strip() or
+                not isinstance(backupset_name, str) or not backupset_name.strip() or
+                not isinstance(subclient_name, str) or not subclient_name.strip() or
+                not isinstance(mark_infected_files_safe, bool) or
+                not isinstance(mark_encrypted_files_safe, bool) or
+                not (mark_infected_files_safe or mark_encrypted_files_safe)):
+            raise SDKException('ThreatIndicators', '101')
+
+        client_object = self._commcell_object.clients.get(self._server_name)
+        agent_object = client_object.agents.get(agent_name)
+        instance_object = agent_object.instances.get(instance_name)
+        backupset_object = instance_object.backupsets.get(backupset_name)
+        subclient_object = backupset_object.subclients.get(subclient_name)
+
+        client = {
+            'clientId': int(self._server_id),
+            'displayName': self._server_name,
+            '_type_': 'CLIENT_ENTITY'
+        }
+        request = {
+            'clients': [client],
+            'anomalyTypes': [AnomalyType.FILE_DATA.name, AnomalyType.THREAT_ANALYSIS.name],
+            'markInfectedFilesSafe': mark_infected_files_safe,
+            'markEncryptedFilesSafe': mark_encrypted_files_safe,
+            'markSafeClientDetails': [{
+                'client': client.copy(),
+                'entity': {
+                    'clientId': int(self._server_id),
+                    'applicationId': int(agent_object.agent_id),
+                    'instanceId': int(instance_object.instance_id),
+                    'backupsetId': int(backupset_object.backupset_id),
+                    'subclientId': int(subclient_object.subclient_id)
+                },
+                'filesForMarkSafe': [{'filePath': path} for path in file_paths]
+            }]
+        }
+        flag, response = self._cvpysdk_object.make_request(
+            'POST', self._API_CLEAR_ANOMALIES, request)
+        if not flag:
+            self._response_not_success(response)
+
+        try:
+            result = response.json()
+        except ValueError as exc:
+            raise SDKException('Response', '102', 'Invalid JSON in mark-safe response') from exc
+        if not isinstance(result, dict) or not isinstance(result.get('error'), dict):
+            raise SDKException('Response', '102', f'Invalid mark-safe response: {result}')
+        error = result.get('error')
+        if error.get('errorCode') != 0:
+            raise SDKException('ThreatIndicators', '102', f'Mark-safe request failed: {error}')
+        self.refresh()
 
     @property
     def anomaly_records(self) -> list:

@@ -24,6 +24,7 @@ Classes:
 
         Methods:
             create_hypervisor()             -- Create a new Cloud Config hypervisor / connection.
+            reset_aws_restore()             -- Reset a restore job and clean up recovered AWS resources.
             get_client_details()            -- Retrieve Cloud Config client details and subclient map.
             get_discovery_subclient_id()    -- Extract the discovery subclient ID from client details.
             update_subclient()              -- Update a Cloud Config subclient (e.g., assign a plan).
@@ -35,7 +36,6 @@ Classes:
             delete_protection_group()       -- Delete a protection group by ID.
             get_subclients_by_name()        -- List Cloud Config subclients matching a name.
             reset_azure_restore()           -- Reset an Azure Cloud Config restore and clean up recovered resources.
-            reset_restore()                 -- Alias of reset_azure_restore(), kept for backward compatibility.
             reset_gcp_restore()             -- Reset a GCP Cloud Config restore and clean up recovered resources.
 """
 
@@ -439,31 +439,26 @@ class CloudConfig:
         }
         return self._reset_restore(subclient_id, restore_job_id, payload)
 
-    def reset_restore(
-        self,
-        subclient_id: int,
-        restore_job_id: int,
-        recovered_resource_group_ids: list
-    ) -> bool:
-        """Reset an Azure Cloud Config restore job (backward compatible alias).
+    def reset_aws_restore(self, subclient_id: int, restore_job_id: int) -> bool:
+        """Reset a Cloud Config restore job and clean up recovered AWS resources.
 
-        Note:
-            This method is Azure specific. It delegates to :meth:`reset_azure_restore`
-            and is kept only so existing callers do not break. New code should call
-            :meth:`reset_azure_restore`, or :meth:`reset_gcp_restore` for GCP.
+        Calls POST /v4/Cloud/CloudConfig/Subclient/{subclientId}/Restore/{restoreJobId}/reset with
+        an empty ``aws`` body; the server resolves the recovered resources itself.
 
         Args:
             subclient_id (int): Cloud Config subclient ID used for restore.
             restore_job_id (int): Restore job ID.
-            recovered_resource_group_ids (list): Recovered resource group IDs from restore metadata.
 
         Returns:
             bool: True if reset API call succeeds.
 
         Raises:
             SDKException: If API call fails or returns errorCode != 0.
+
+        Example:
+            >>> cloud_config.reset_aws_restore(7983, 11040)
         """
-        return self.reset_azure_restore(subclient_id, restore_job_id, recovered_resource_group_ids)
+        return self._reset_restore(subclient_id, restore_job_id, {"aws": {}})
 
     def reset_gcp_restore(self, subclient_id: int, restore_job_id: int) -> bool:
         """Reset a GCP Cloud Config restore job and clean up the recovered resources.

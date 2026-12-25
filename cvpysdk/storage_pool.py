@@ -866,8 +866,8 @@ class StoragePools:
                 - None (if ddb_ma is specified but no path is provided then configured ddb paths for that media agent will be used)
             **kwargs: Additional optional parameters for storage pool creation, such as:
                 - username (str): Username to access the mount path.
-                - password (str): Password to access the mount path.
-                - credential_name (str): Credential manager name.
+                - password (str): Retained for compatibility; must be empty or None.
+                - credential_name (str): Credential manager name (optional for authentication types that do not require it).
                 - cloud_server_type (int): Cloud vendor server type.
                 - region (str): Geographical region for storage.
                 - vendor_id (int): Cloud vendor ID (e.g., 3 for Azure).
@@ -888,8 +888,7 @@ class StoragePools:
             ...     media_agent="MediaAgent01",
             ...     ddb_ma="DedupeMA01",
             ...     dedup_path="/mnt/ddb",
-            ...     username="user",
-            ...     password="pass"
+            ...     username="user"
             ... )
             >>> print(f"Storage pool created: {pool}")
 
@@ -916,6 +915,8 @@ class StoragePools:
         # Extract additional parameters from kwargs
         username = kwargs.get('username', None)
         password = kwargs.get('password', None)
+        if password is not None and password != '':
+            raise SDKException('Storage', '101', 'Raw passwords are not accepted. Use credential_name when credentials are required.')
         credential_name = kwargs.get('credential_name', None)
         cloud_server_type = kwargs.get('cloud_server_type', None)
         library_name = kwargs.get('library_name', None)
@@ -1063,9 +1064,6 @@ class StoragePools:
 
         if username is not None:
             request_json["storage"][0]["credentials"] = {"userName": username}
-
-        if password is not None:
-            request_json["storage"][0]["credentials"]["password"] = b64encode(password.encode()).decode()
 
         if credential_name is not None:
             request_json["storage"][0]["savedCredential"] = {"credentialName": credential_name}

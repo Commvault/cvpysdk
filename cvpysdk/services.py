@@ -663,6 +663,8 @@ SERVICES_DICT_TEMPLATE = {
 
     'SNAP_OPERATIONS': '{0}/Snaps/Operations',
     'STORAGE_ARRAYS': '{0}/StorageArrays',
+    'STORAGE_ARRAY_VENDORS': '{0}/StorageArrays/Vendors',
+    'STORAGE_ARRAY_VENDOR_CONFIGS': '{0}V4/StorageArrays/Vendors/%s',
     'ATLAS_ARRAYS': '{0}V4/StorageArrays',
 
     'GET_NETWORK_SUMMARY': '{0}/FirewallSummary/%s',

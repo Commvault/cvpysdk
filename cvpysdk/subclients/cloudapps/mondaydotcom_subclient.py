@@ -163,13 +163,26 @@ class MondayDotComSubclient(CloudAppsSubclient):
 
         #ai-gen-doc
         """
-        if isinstance(items, list) and items and all(isinstance(item, str) for item in items):
-            self._set_content(items=items)
-        else:
+        if not isinstance(items, list) or not items:
             raise SDKException(
                 'Subclient', '102',
                 'Subclient content should be a non-empty list of MondayDotCom path strings'
             )
+
+        if all(isinstance(item, str) for item in items):
+            self._set_content(items=items)
+            return
+
+        # _set_subclient_properties assigns the normalized CloudDBEntity list
+        # through this descriptor before posting the subclient properties.
+        if all(isinstance(item, dict) and isinstance(item.get('path'), str) for item in items):
+            self._mondaydotcom_content = items
+            return
+
+        raise SDKException(
+            'Subclient', '102',
+            'Subclient content should be a non-empty list of MondayDotCom path strings'
+        )
 
     def browse(self, *args: Any, **kwargs: Any) -> dict:
         """Browse Monday.com backup content.

@@ -1673,9 +1673,9 @@ class DiskLibraries(Libraries):
             media_agent: Name (str) or MediaAgent object representing the media agent to which the library will be added.
             mount_path: Full path of the folder to mount the library at.
             username: Username to access the mount path. Defaults to an empty string.
-            password: Password to access the mount path. Defaults to an empty string.
+            password: Raw passwords are not accepted. Leave empty.
             servertype: Cloud library server type. Defaults to 0. Use 59 for HPstore.
-            saved_credential_name: Name of the saved credential to use. Defaults to an empty string.
+            saved_credential_name: Name of the saved credential to use. Mandatory for cloud libraries (servertype > 0).
             **kwargs: Optional keyword arguments. Supported options include:
                 - proxy_password (str): Plain text password of the proxy server.
 
@@ -1686,6 +1686,7 @@ class DiskLibraries(Libraries):
             SDKException: If any of the following conditions occur:
                 - The type of library_name, mount_path, username, or password is not str.
                 - The type of media_agent is not str or MediaAgent instance.
+                - A raw password was provided, or a cloud saved_credential_name is not str.
                 - Failed to create the disk library.
                 - The response is empty or not successful.
 
@@ -1696,7 +1697,8 @@ class DiskLibraries(Libraries):
             ...     media_agent="MediaAgent01",
             ...     mount_path="/mnt/backup/disk01",
             ...     username="storage_user",
-            ...     password="secure_password"
+            ...     saved_credential_name="CloudCred01",
+            ...     servertype=59
             ... )
             >>> print(f"Created disk library: {new_library}")
 
@@ -1715,8 +1717,16 @@ class DiskLibraries(Libraries):
         else:
             raise SDKException('Storage', '103')
 
-        proxy_password = kwargs.get('proxy_password', '')
 
+        proxy_password = kwargs.get('proxy_password', '')
+        
+        if password and password.strip():
+                raise SDKException('Storage', '101', 'raw password are not accepted.')
+        
+        if servertype and servertype > 0 and not isinstance(saved_credential_name, str):
+            raise SDKException('Storage', '101')
+
+        # Base request without credentials; credentials added conditionally per type
         request_json = {
             "isConfigRequired": 1,
             "library": {
@@ -1724,7 +1734,6 @@ class DiskLibraries(Libraries):
                 "libraryName": library_name,
                 "mountPath": mount_path,
                 "loginName": username,
-                "password": b64encode(password.encode()).decode(),
                 "opType": 1,
                 "savedCredential":{
                     "credentialName": saved_credential_name
@@ -1735,9 +1744,6 @@ class DiskLibraries(Libraries):
         if servertype > 0:
             request_json["library"]["serverType"] = servertype
             request_json["library"]["isCloud"] = 1
-
-            if saved_credential_name:
-                request_json["library"]["password"] = b64encode("XXXXX".encode()).decode()
 
             if proxy_password != "":
                 request_json["library"]["proxyPassword"] = b64encode(proxy_password.encode()).decode()
@@ -2146,22 +2152,23 @@ class DiskLibrary(object):
     def add_cloud_mount_path(self, mount_path: str, media_agent: str, username: str, password: str, server_type: int, saved_credential_name: str = "") -> None:
         """Add a cloud mount path to the disk library.
 
-        This method registers a new mount path for a cloud storage container or bucket, 
-        associating it with a specified MediaAgent and access credentials.
+        This method registers a new mount path for a cloud storage container or bucket,
+        associating it with a specified MediaAgent, optionally using a saved credential.
 
         Args:
             mount_path: The cloud container or bucket path to be added as a mount path.
             media_agent: The name of the MediaAgent where the mount path will be configured.
             username: The username to access the mount path, in the format <Service Host>//<Account Name>.
                 Example: 's3.us-west-1.amazonaws.com//MyAccessKeyID'.
-            password: The password or secret key to access the mount path.
+            password: Raw passwords are not accepted. Pass an empty string.
             server_type: The integer code representing the cloud library server type.
                 Example: 3 for Microsoft Azure Storage.
-            saved_credential_name: (Optional) The name of a saved credential to use for authentication. Defaults to an empty string.
+            saved_credential_name: Optional saved credential name. Leave empty for authentication types that do not require one.
 
         Raises:
             Exception: If any of the following occur:
                 - One or more arguments have an invalid data type.
+                - A raw password was provided.
                 - The server_type value is incorrect.
                 - The API response contains an error code or is empty.
                 - The response code is not as expected.
@@ -2171,9 +2178,9 @@ class DiskLibrary(object):
             >>> disk_lib.add_cloud_mount_path(
             ...     mount_path="mybucket",
             ...     media_agent="MediaAgent01",
-            ...     username="s3.us-west-1.amazonaws.com//MyAccessKeyID",
-            ...     password="MySecretAccessKey",
             ...     server_type=3,
+            ...     username="azure.microsoft.com//MyAccountName",
+            ...     password="",
             ...     saved_credential_name="MySavedCredential"
             ... )
             >>> print("Cloud mount path added successfully.")
@@ -2181,11 +2188,13 @@ class DiskLibrary(object):
         #ai-gen-doc
         """
 
-        if not (isinstance(mount_path, str) or isinstance(media_agent, str)
-                or isinstance(username, str) or isinstance(password, str)
-                or isinstance(server_type, int)):
+        if not (isinstance(mount_path, str) and isinstance(media_agent, str)
+            and isinstance(server_type, int)):
             raise SDKException('Storage', '101')
-
+        
+        if password and password.strip():
+                raise SDKException('Storage', '101', 'password are not accepted for any storage; please use saved credentials instead.')
+        
         request_json = {
             "isConfigRequired": 1,
             "library": {
@@ -2195,7 +2204,6 @@ class DiskLibrary(object):
                 "libraryName": self._library_name,
                 "mountPath": mount_path,
                 "loginName": username,
-                "password": b64encode(password.encode()).decode(),
                 "serverType": server_type,
                 "savedCredential": {
                     "credentialName": saved_credential_name
@@ -2390,7 +2398,7 @@ class DiskLibrary(object):
         self._library_properties = self._get_library_properties()
         self._advanced_library_properties = self._get_advanced_library_properties()
 
-    def add_mount_path(self, mount_path: str, media_agent: str, username: str = '', password: str = '') -> None:
+    def add_mount_path(self, mount_path: str, media_agent: str, username: str = '', password: str = '', saved_credential_name = '') -> None:
         """Add a mount path (local or remote) to the disk library.
 
         This method registers a new mount path to the disk library, which can be located 
@@ -2401,10 +2409,12 @@ class DiskLibrary(object):
             mount_path: The path to be added to the disk library. This can be a local or remote path on the MediaAgent.
             media_agent: The name of the MediaAgent where the mount path exists.
             username: (Optional) Username required to access the mount path, if applicable.
-            password: (Optional) Password required to access the mount path, if applicable.
+            password: Raw passwords are not accepted. Leave empty and use saved_credential_name.
+            saved_credential_name: (Optional) Name of the saved credential to use for the mount path.
 
         Raises:
             Exception: If the mount_path or media_agent parameters are of invalid type.
+            Exception: If a raw password is provided.
             Exception: If the API response error code is not 0.
             Exception: If the response is empty.
             Exception: If the response code is not as expected.
@@ -2413,13 +2423,16 @@ class DiskLibrary(object):
             >>> disk_lib = DiskLibrary()
             >>> disk_lib.add_mount_path('/mnt/storage1', 'MediaAgent01')
             >>> # With credentials for a remote mount path
-            >>> disk_lib.add_mount_path('\\\\remote-server\\share', 'MediaAgent01', username='user', password='pass')
+            >>> disk_lib.add_mount_path('\\\\remote-server\\share', 'MediaAgent01', saved_credential_name='MyCredential')
 
         #ai-gen-doc
         """
 
         if not isinstance(mount_path, str) or not isinstance(media_agent, str):
             raise SDKException('Storage', '101')
+
+        if password and str(password).strip():
+            raise SDKException('Storage', '101', 'Raw password input is not supported, please use saved credentials instead.')
 
         request_json = {
             "EVGui_ConfigureStorageLibraryReq":
@@ -2431,7 +2444,9 @@ class DiskLibrary(object):
                         "libraryName": self._library_name,
                         "mountPath": mount_path,
                         "loginName": username,
-                        "password": b64encode(password.encode()).decode(),
+                        "savedCredential":{
+                            "credentialName": saved_credential_name
+                        }
                     }
                 }
         }
@@ -3229,6 +3244,9 @@ class DiskLibrary(object):
         username = kwargs.get('username', '')
         password = kwargs.get('password', '')
         credential_name = kwargs.get('credential_name', '')
+
+        if password and password.strip():
+            raise SDKException('Storage', '101', "raw password input is not supported, please use saved_credentials instead")
 
         self._EXECUTE = self._commcell_object._services['EXECUTE_QCOMMAND']
         self.library = {
